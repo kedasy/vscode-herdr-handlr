@@ -43,10 +43,10 @@ body.shot { padding: 28px; box-sizing: border-box; width: 100vw; height: 100vh; 
 .term { flex: 1; padding: 10px 18px; overflow: hidden; background: #181818; }
 .term pre { margin: 0; }
 .term pre > div { font-family: var(--vscode-editor-font-family) !important; font-size: 13px !important; line-height: 1.45 !important; background: transparent !important; color: #cccccc !important; }
-.cockpit { width: 400px; flex: none; display: flex; flex-direction: column; border-left: 1px solid #2b2b2b; background: #181818; }
-.cockpit-title { justify-content: space-between; }
-.cockpit-title .icons { display: flex; gap: 10px; color: #cccccc; }
-.cockpit iframe { flex: 1; border: 0; width: 100%; background: #181818; }
+.handlr { width: 400px; flex: none; display: flex; flex-direction: column; border-left: 1px solid #2b2b2b; background: #181818; }
+.handlr-title { justify-content: space-between; }
+.handlr-title .icons { display: flex; gap: 10px; color: #cccccc; }
+.handlr iframe { flex: 1; border: 0; width: 100%; background: #181818; }
 .statusbar { height: 24px; flex: none; display: flex; align-items: center; gap: 14px; padding: 0 10px; background: #181818; border-top: 1px solid #2b2b2b; color: #cccccc; font-size: 12px; }
 .statusbar .codicon { font-size: 14px; vertical-align: -3px; }
 .statusbar .grow { flex: 1; }

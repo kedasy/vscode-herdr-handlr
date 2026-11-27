@@ -18,9 +18,12 @@ import * as path from 'path';
 import { HERDR_PROTOCOL } from './herdrTypes';
 import { findTool } from './tools';
 
-export function resolveBinary(override?: string): string {
+export function resolveBinary(override?: string, core = false): string {
   if (override) return override.startsWith('~') ? path.join(os.homedir(), override.slice(1)) : override;
-  return findTool('herdr');
+  if (!core) return findTool('herdr');
+  const coreBin = findTool('herdr-core');
+  if (binaryFound(coreBin)) return coreBin;
+  return findTool('hc');
 }
 
 /** The binary exists (an absolute path that is there, or a bare name found on PATH). */
@@ -87,15 +90,20 @@ export interface Diagnosis {
 }
 
 /** Why the extension can't reach Herdr. `error` is the failed request's error, if any. */
-export async function diagnose(bin: string, socket: string, customSocket: boolean, env: NodeJS.ProcessEnv, error?: unknown): Promise<Diagnosis> {
+export async function diagnose(bin: string, socket: string, customSocket: boolean, env: NodeJS.ProcessEnv, error?: unknown,
+  getStatus = () => serverStatus(bin, env), expectedProtocol = HERDR_PROTOCOL): Promise<Diagnosis> {
   const base = { socket, customSocket, binary: bin };
   if (!binaryFound(bin)) return { ...base, reason: 'not-installed' };
-  const st = await serverStatus(bin, env);
+  const st = await getStatus();
   const detail = error instanceof Error ? error.message : error ? String(error) : undefined;
-  if (!st) return { ...base, reason: 'unreachable', detail: detail ?? '`herdr status server` did not answer' };
+  if (!st) {
+    const code = (error as NodeJS.ErrnoException | undefined)?.code;
+    if (code === 'ENOENT' || code === 'ECONNREFUSED') return { ...base, reason: fs.existsSync(socket) ? 'crashed' : 'not-running' };
+    return { ...base, reason: 'unreachable', detail: detail ?? '`herdr status server` did not answer' };
+  }
   if (!st.running) return { ...base, reason: fs.existsSync(socket) ? 'crashed' : 'not-running' };
   const meta = { version: st.version ?? undefined, protocol: st.protocol ?? undefined };
-  if (st.compatible === false || (typeof st.protocol === 'number' && st.protocol !== HERDR_PROTOCOL))
+  if (st.compatible === false || (typeof st.protocol === 'number' && st.protocol !== expectedProtocol))
     return { ...base, ...meta, reason: 'incompatible' };
   return { ...base, ...meta, reason: 'unreachable', detail };
 }
@@ -155,7 +163,7 @@ export async function startServer(bin: string, env: NodeJS.ProcessEnv, logFile: 
     proc.on('exit', (code) => (exited = code));
     proc.on('error', (e) => {
       exited = -1;
-      fs.appendFileSync(logFile, `\n[herdr cockpit] could not start ${bin}: ${e.message}\n`);
+      fs.appendFileSync(logFile, `\n[herdr handlr] could not start ${bin}: ${e.message}\n`);
     });
     proc.unref();
   } finally {

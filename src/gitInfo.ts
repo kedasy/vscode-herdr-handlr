@@ -84,7 +84,11 @@ export async function filterOverrides(cwd: string): Promise<string[] | undefined
   return args;
 }
 
-async function run(cwd: string, args: string[]): Promise<string | undefined> {
+/**
+ * Runs a read-only git command in `cwd` with the repo's filters disabled (see SAFE / filterOverrides).
+ * Returns undefined when git fails, isn't available, or the repo's config can't be read (fail closed).
+ */
+export async function gitRun(cwd: string, args: string[]): Promise<string | undefined> {
   const filters = await filterOverrides(cwd);
   if (!filters) return undefined;
   const { code, out } = await exec([...SAFE, ...filters, '-C', cwd, ...args]);
@@ -129,8 +133,8 @@ export function parseStatus(out: string): GitInfo {
 async function load(cwd: string): Promise<GitInfo | undefined> {
   const [status, log] = await Promise.all([
     // Submodules carry their own config (and filters); the sidebar doesn't need them.
-    run(cwd, ['status', '--porcelain=v1', '--branch', '--untracked-files=normal', '--ignore-submodules=all']),
-    run(cwd, ['log', '-1', '--format=%ct%x09%s']),
+    gitRun(cwd, ['status', '--porcelain=v1', '--branch', '--untracked-files=normal', '--ignore-submodules=all']),
+    gitRun(cwd, ['log', '-1', '--format=%ct%x09%s']),
   ]);
   if (status === undefined) return undefined;
   const info = parseStatus(status);

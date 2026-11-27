@@ -6,17 +6,20 @@
 // the selection. Find (⌘F) searches the pane's whole history in Herdr (termFind.ts). See herdrStream.ts and
 // termScreen.ts.
 //
-// One client controls a pane at a time. When another one takes it over (a Cockpit window in another editor,
+// One client controls a pane at a time. When another one takes it over (a Handlr window in another editor,
 // `herdr attach` in a terminal), the tab keeps showing the pane read-only (`herdr terminal session observe`) with a
 // note on its bottom row saying who has it, and the first keystroke takes control back (that keystroke isn't
 // sent: it could answer an agent's question).
 import * as vscode from 'vscode';
-import { HerdrStream, isTakenOver, StreamMode } from './herdrStream';
+import { StringDecoder } from 'string_decoder';
+import { HerdrCoreStream } from './herdrCoreStream';
+import { HerdrStream, isTakenOver, StreamHandlers, StreamMode, TerminalStream } from './herdrStream';
 import { compileQuery, findMatches, Match, offsetFor, PaneText, startAt } from './termFind';
 import { isDeleteKey, parseInput, POSTLUDE, PRELUDE, Screen, ScrollDir } from './termScreen';
 
 export interface BuiltinDeps {
   binary(): string;
+  coreSocket?(): string;
   env(): NodeJS.ProcessEnv;
   log(line: string): void;
   /** The stream ended on its own (Herdr stopped, the pane closed). */
@@ -29,9 +32,11 @@ export interface BuiltinDeps {
   holder?(paneId: string, since?: number): string | undefined;
   /**
    * Another client took the pane over: the tab now shows it read-only. `who` is undefined when unknown.
-   * `expected`: another Cockpit window following the same space switch got there first (no need to notify).
+   * `expected`: another Handlr window following the same space switch got there first (no need to notify).
    */
   onTakenOver?(paneId: string, who: string | undefined, expected: boolean): void;
+  /** The user focused or interacted with this pane. */
+  onUserActivity?(paneId: string): void;
   /** A Herdr socket request (find and Open Output read the pane's history). */
   request?<T = any>(method: string, params: object, timeoutMs?: number): Promise<T>;
 }
@@ -44,8 +49,8 @@ export interface BuiltinDeps {
 export const TAB_ACTIONS = ['find', 'find-next', 'find-previous', 'page-up', 'page-down', 'top', 'bottom', 'output'] as const;
 export type TabAction = (typeof TAB_ACTIONS)[number];
 // eslint-disable-next-line no-control-regex -- the sequence is made of control characters
-const ACTION_SEQ = /\x1b\]777;herdr-cockpit;([a-z-]+)\x07/g;
-export const actionSequence = (a: TabAction) => `\x1b]777;herdr-cockpit;${a}\x07`;
+const ACTION_SEQ = /\x1b\]777;herdr-handlr;([a-z-]+)\x07/g;
+export const actionSequence = (a: TabAction) => `\x1b]777;herdr-handlr;${a}\x07`;
 
 /** Typed text or a paste (not a control key): what replaces a selection on the line being typed. */
 // eslint-disable-next-line no-control-regex -- control characters are what it excludes
@@ -103,7 +108,7 @@ export class HerdrPty implements vscode.Pseudoterminal {
   readonly onDidChangeName = this.namer.event;
   /** The pane this tab shows, once known (a "+" tab creates its pane when it opens). */
   paneId?: string;
-  private stream?: HerdrStream;
+  private stream?: TerminalStream;
   private screen?: Screen;
   /** Keeps model writes in frame order. */
   private queue: Promise<void> = Promise.resolve();
@@ -147,8 +152,8 @@ export class HerdrPty implements vscode.Pseudoterminal {
   }
 
   open(dims: vscode.TerminalDimensions | undefined): void {
-    this.screen = new Screen(dims?.columns ?? 80, dims?.rows ?? 24);
-    this.writer.fire(PRELUDE);
+    this.screen = new Screen(dims?.columns ?? 80, dims?.rows ?? 24, this.deps.coreSocket ? '' : PRELUDE);
+    if (!this.deps.coreSocket) this.writer.fire(PRELUDE);
     if (typeof this.target === 'string') return this.start(this.target);
     this.target().then(
       (id) => {
@@ -199,11 +204,34 @@ export class HerdrPty implements vscode.Pseudoterminal {
       this.controlSince = Date.now();
       this.deps.claim?.(target);
     }
-    const stream: HerdrStream = new HerdrStream(this.deps.binary(), target, { cols, rows }, this.deps.env(), {
+    const decoder = new StringDecoder('utf8');
+    let coreOutput: string[] = [];
+    let coreOutputFlush: NodeJS.Immediate | undefined;
+    const flushCoreOutput = () => {
+      coreOutputFlush = undefined;
+      if (stream !== this.stream) {
+        coreOutput = [];
+        return;
+      }
+      if (coreOutput.length) this.writer.fire(coreOutput.join(''));
+      coreOutput = [];
+    };
+    const handlers: StreamHandlers = {
       onFrame: (bytes) => {
         if (stream !== this.stream) return;
-        this.writer.fire(bytes.toString('utf8') + (mode === 'observe' ? this.note() : ''));
+        const text = decoder.write(bytes);
+        if (this.deps.coreSocket) {
+          if (text) {
+            coreOutput.push(text);
+            coreOutputFlush ??= setImmediate(flushCoreOutput);
+          }
+          return;
+        }
+        // Forward terminal output immediately. The hidden screen model is only used for
+        // selection/find; waiting for its parser here makes typed input visibly lag.
+        this.writer.fire(text + (mode === 'observe' ? this.note() : ''));
         this.queue = this.queue.then(async () => {
+          if (stream !== this.stream) return;
           const before = screen.rowsOf();
           const moved = await screen.write(bytes);
           if (moved !== undefined) return this.scrolled(before, moved);
@@ -213,9 +241,20 @@ export class HerdrPty implements vscode.Pseudoterminal {
         });
       },
       onClose: ({ reason, error }) => {
-        if (stream === this.stream) this.onStreamClosed(reason, error);
+        if (stream !== this.stream) return;
+        if (this.deps.coreSocket) {
+          clearImmediate(coreOutputFlush);
+          coreOutputFlush = undefined;
+          const tail = decoder.end();
+          if (tail) coreOutput.push(tail);
+          flushCoreOutput();
+        }
+        this.onStreamClosed(reason, error);
       },
-    }, mode);
+    };
+    const stream: TerminalStream = this.deps.coreSocket
+      ? new HerdrCoreStream(this.deps.coreSocket(), target, { cols, rows }, handlers, mode)
+      : new HerdrStream(this.deps.binary(), target, { cols, rows }, this.deps.env(), handlers, mode);
     this.stream = stream;
   }
 
@@ -225,7 +264,9 @@ export class HerdrPty implements vscode.Pseudoterminal {
     const actions: string[] = [];
     data = data.replace(ACTION_SEQ, (_, a: string) => (actions.push(a), ''));
     for (const a of actions) if ((TAB_ACTIONS as readonly string[]).includes(a)) this.action(a as TabAction);
+    if ((actions.length || data) && this.paneId) this.deps.onUserActivity?.(this.paneId);
     if (!data) return;
+    if (this.deps.coreSocket) return this.stream.input(data);
     if (this.mode === 'observe') return this.observeInput(screen, data);
     if (this.find) return this.findInput(screen, data);
     for (const t of parseInput(data)) {
@@ -243,7 +284,7 @@ export class HerdrPty implements vscode.Pseudoterminal {
         if (screen.hasSelection()) this.writer.fire(screen.paint(screen.clearSelection()));
         screen.wheel(t.wheel);
         const dir = t.wheel;
-        this.soon(() => this.stream?.scroll(dir, WHEEL_LINES));
+        this.soon(() => this.stream?.scroll?.(dir, WHEEL_LINES));
       } else if (t.button === 0) {
         // Left button: a drag selects (like the Herdr TUI); a click without movement goes to the program,
         // so buttons in mouse-aware programs (Kiro) work. Herdr drops it for programs without the mouse.
@@ -260,13 +301,13 @@ export class HerdrPty implements vscode.Pseudoterminal {
           screen.inputSent();
         } else if (t.release && this.press && !this.press.moved && !r.copy) {
           const mods = (t.shift ? 1 : 0) | (t.ctrl ? 2 : 0) | (t.alt ? 4 : 0);
-          this.stream.mouse('down', 'left', this.press.x, this.press.y, mods);
-          this.stream.mouse('up', 'left', t.x, t.y, mods);
+          this.stream.mouse?.('down', 'left', this.press.x, this.press.y, mods);
+          this.stream.mouse?.('up', 'left', t.x, t.y, mods);
         }
         if (t.release) this.press = undefined;
       } else if ((t.button === 1 || t.button === 2) && !t.motion) {
         const mods = (t.shift ? 1 : 0) | (t.ctrl ? 2 : 0) | (t.alt ? 4 : 0);
-        this.stream.mouse(t.release ? 'up' : 'down', t.button === 1 ? 'middle' : 'right', t.x, t.y, mods);
+        this.stream.mouse?.(t.release ? 'up' : 'down', t.button === 1 ? 'middle' : 'right', t.x, t.y, mods);
       }
     }
   }
@@ -293,7 +334,7 @@ export class HerdrPty implements vscode.Pseudoterminal {
     this.queue = this.queue.then(() => {
       if (auto !== this.auto || !this.stream) return;
       screen.scrollSent(auto.dir, lines);
-      this.stream.scroll(auto.dir, lines);
+      this.stream.scroll?.(auto.dir, lines);
       clearTimeout(this.scrollWait);
       this.scrollWait = setTimeout(() => {
         this.queue = this.queue.then(() => {
@@ -346,6 +387,10 @@ export class HerdrPty implements vscode.Pseudoterminal {
 
   /** Page Up / Page Down / Top / Bottom in Herdr's history. */
   private scrollView(a: 'page-up' | 'page-down' | 'top' | 'bottom') {
+    if (this.deps.coreSocket) {
+      const commands = { 'page-up': 'scrollUpPage', 'page-down': 'scrollDownPage', top: 'scrollToTop', bottom: 'scrollToBottom' };
+      return void vscode.commands.executeCommand(`workbench.action.terminal.${commands[a]}`);
+    }
     const screen = this.screen!;
     if (this.mode !== 'control') return;
     const page = Math.max(1, screen.rows - 1);
@@ -358,12 +403,12 @@ export class HerdrPty implements vscode.Pseudoterminal {
     }
     if (screen.hasSelection()) this.writer.fire(screen.paint(screen.clearSelection()));
     if (a === 'bottom') {
-      this.soon(() => this.stream?.scroll('down', 65535));
+      this.soon(() => this.stream?.scroll?.('down', 65535));
       return screen.inputSent();
     }
     screen.scrolledAway();
-    if (a === 'top') this.soon(() => this.stream?.scroll('up', 65535));
-    else this.soon(() => this.stream?.scroll(a === 'page-up' ? 'up' : 'down', page));
+    if (a === 'top') this.soon(() => this.stream?.scroll?.('up', 65535));
+    else this.soon(() => this.stream?.scroll?.(a === 'page-up' ? 'up' : 'down', page));
   }
 
   // ---------- find ----------
@@ -390,6 +435,7 @@ export class HerdrPty implements vscode.Pseudoterminal {
   openFind() {
     const screen = this.screen;
     if (!screen || this.ended || !this.paneId || !this.deps.request) return;
+    if (this.deps.coreSocket) return void this.openOutput(true);
     if (this.mode !== 'control') {
       this.writer.fire(screen.toast('Type here to take the pane back, then search', 'note').paint);
       return;
@@ -638,16 +684,23 @@ export class HerdrPty implements vscode.Pseudoterminal {
   }
 
   /** The pane's whole history as an editor document, to search and select with the editor. */
-  async openOutput() {
+  async openOutput(find = false) {
     if (!this.screen || !this.deps.request || !this.paneId) return;
     try {
       const f: { text?: PaneText; view?: PaneScroll } = {};
-      await this.loadText(f);
-      const doc = await vscode.workspace.openTextDocument({ content: f.text!.lines.join('\n').replace(/\s+$/, '') + '\n', language: 'log' });
+      let text: string;
+      if (this.deps.coreSocket) {
+        text = (await this.request<{ read: { text: string } }>('pane.read', { lines: 65_535 }, 30_000)).read.text;
+      } else {
+        await this.loadText(f);
+        text = f.text!.lines.join('\n');
+      }
+      const doc = await vscode.workspace.openTextDocument({ content: text.replace(/\s+$/, '') + '\n', language: 'log' });
       const ed = await vscode.window.showTextDocument(doc, { preview: false });
       const end = new vscode.Position(doc.lineCount - 1, 0);
       ed.selection = new vscode.Selection(end, end);
       ed.revealRange(new vscode.Range(end, end));
+      if (find) await vscode.commands.executeCommand('actions.find');
     } catch (e) {
       void vscode.window.showWarningMessage(`Couldn't read this pane's output from Herdr: ${e instanceof Error ? e.message : e}`);
     }
@@ -712,7 +765,7 @@ export class HerdrPty implements vscode.Pseudoterminal {
     this.ended = true;
     const why = error ? `couldn't stream this pane: ${error}` : reason === 'detached' ? 'detached' : `the stream ended (${reason ?? 'closed'})`;
     this.deps.log(`built-in terminal ${this.paneId ?? '(new pane)'}: ${why}`);
-    this.writer.fire(`${POSTLUDE}\r\n\x1b[2m[Herdr Cockpit] ${why}. Close this tab, or click the pane in the sidebar to open it again.\x1b[0m\r\n`);
+    this.writer.fire(`${POSTLUDE}\r\n\x1b[2m[Herdr Handlr] ${why}. Close this tab, or click the pane in the sidebar to open it again.\x1b[0m\r\n`);
     this.deps.onEnded();
   }
 

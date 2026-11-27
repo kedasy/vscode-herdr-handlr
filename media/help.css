@@ -42,6 +42,7 @@ td .state, td .space-meta.inline { display: inline-flex; }
 .demo .space { margin: 6px 4px; }
 .btn .codicon { vertical-align: -2px; margin-right: 4px; }
 .fill.w72 { width: 72%; } .fill.w18 { width: 18%; } .fill.w91 { width: 91%; }
+.fill.w89 { width: 89%; } .fill.w4 { width: 4%; } .fill.w28 { width: 28%; } .fill.w82 { width: 82%; } .fill.w9 { width: 9%; }
 .demo.titlebar {
   display: flex; align-items: center; justify-content: space-between; padding: 6px 10px;
   font-size: 11px; font-weight: 600; letter-spacing: .06em; color: var(--muted);

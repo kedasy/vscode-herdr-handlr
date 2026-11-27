@@ -1,7 +1,8 @@
 # Changelog
 
-Herdr Cockpit (the editor extension) and its Herdr plugin (`plugin/`) are released together from this repository.
-Versions up to 0.1.2 were published as **Herdr Hub** (`sriharirao.herdr-hub`).
+Herdr Handlr (the editor extension) and its Herdr plugin (`plugin/`) are released together from this repository.
+Versions up to 0.1.2 were published as **Herdr Hub** (`sriharirao.herdr-hub`); up to 0.2.25 as **Herdr Cockpit**
+(`sriharirao.herdr-cockpit`). The entries below describe the product under the name it had then.
 
 ## 0.2.6 (2026-10-19)
 
@@ -20,6 +21,77 @@ Versions up to 0.1.2 were published as **Herdr Hub** (`sriharirao.herdr-hub`).
 
 - **Busy and recent spaces first.** The sidebar puts spaces with an agent working or waiting on you at the top, then the most recently active ones (an agent changed state, or you switched to the space). Remembered across reloads; `herdr.spaceOrder` = `herdr` keeps Herdr's order.
 - The bottom of the sidebar shows the versions: **Herdr Cockpit v0.2.6 · Herdr 0.9.3**.
+
+## 0.2.7 (2026-11-21)
+
+- Herdr Core terminal output now bypasses the legacy headless screen parser. VS Code handles its terminal rendering and scrollback directly, avoiding per-frame parsing work on the extension host's input path.
+- Clicking a completed agent in **Needs You** dismisses that completion persistently and displays it as idle.
+- Add the local herdr-core backend alongside the legacy Herdr backend; select it with `herdr.backend`.
+
+## 0.2.8 (2026-11-21)
+
+- Batch Core terminal output and stream credits per event-loop turn to reduce pauses while typing or scrolling.
+
+## 0.2.9 (2026-11-21)
+
+- Core sidebar previews read only the current screen. They no longer invoke history stitching that scrolls a live full-screen terminal while gathering a preview.
+
+## 0.2.10 (2026-11-21)
+
+- Focusing or interacting with a completed agent in a Herdr terminal tab dismisses its Done card from **Needs You**. A later completion can still appear as a new card.
+
+## 0.2.11 (2026-11-21)
+
+- The status bar counts dismissed completions as idle and includes idle agents in its counts. Clicking it now skips dismissed completions and jumps to the highest-priority agent that still needs attention.
+
+## 0.2.12 (2026-11-21)
+
+- Resolve herdr-core's default Windows named-pipe endpoint, so the Core backend can connect without a manual socket override.
+
+## 0.2.13 (2026-11-22)
+
+- **MiniMax Code** (`mcode`) in the agent list, next to Claude, Codex and Kiro. Herdr doesn't know this agent, so the extension starts the command itself: in the pane of a new tab with the legacy Herdr backend, and as the program of the terminal with the herdr-core backend. When the CLI isn't on this machine, Cockpit says so and offers to install it.
+- The sidebar's **New tab** and **New space** now start the chosen agent with the herdr-core backend (they used to open a plain shell).
+
+## 0.2.14 (2026-11-22)
+
+- **MiniMax usage in the sidebar's Usage section**, at the top like Codex: how much of the 5-hour and the weekly plan window you've <b>used</b>, with the reset countdown. Every bar reads the same way (the share used, blue below 60% and red from 85%); MiniMax reports what is left, so Cockpit turns its numbers around. MiniMax keeps those numbers on its servers, so Cockpit asks MiniMax for them the way the CLI's `/status` does: it reads the access token the CLI logged in with and sends it to MiniMax's own API. Nothing else is sent and no token is stored, so the setting `herdr.minimaxUsage` is off until you turn it on.
+
+## 0.2.15 (2026-11-23)
+
+- **MiniMax stays in the Usage list.** The plan numbers only exist on MiniMax's servers, so the sidebar used to drop MiniMax from Usage whenever the check failed - most often because the CLI's access token expired while you were away (the CLI refreshes it the next time you use MiniMax Code, which is why the entry came back then). Now the last numbers stay, marked as old, with the reason underneath ("MiniMax rejected the CLI's access token"), and a failed check is retried every minute instead of every 5.
+- **The Usage bars can show what's left.** New setting `herdr.usageDisplay`: `remaining` (the default) shows how much of each plan window is left, `used` shows how much of it you've used. It applies to every agent in the section. The colours always follow how much you've used - blue below 60%, orange from 60%, red from 85% - so a model that has run out is red in either mode.
+
+## 0.2.22 (2026-11-25)
+
+- **Review changes follows the agent.** Asking for an agent's changes now reads that agent's own screen to see which worktree it works in - Codex shows it in its status bar, other agents mention the path when they read or edit a file in it - and offers that worktree and the main checkout, not the worktrees of the other agents. With many agents running side by side, you get the one you asked about.
+
+## 0.2.21 (2026-11-25)
+
+- **The checkout list only shows this session's worktrees.** **Review changes** offered every git worktree the repository had, so a repository where earlier runs left hundreds of worktrees behind was unusable. It now offers the main checkout and the worktrees of the *current* Herdr session: the ones Herdr manages, the ones a pane of this session is working in, and the ones created while the session has been running (the agents create those themselves, outside Herdr). The leftovers of earlier sessions stay out, and the session's worktrees are listed newest first.
+
+## 0.2.20 (2026-11-25)
+
+- **Review changes in any worktree.** When a repository has worktrees, **Review changes** first asks which checkout to read: the main checkout (your space's directory) or the worktrees of the current session. A worktree also shows what its branch adds on top of the main branch - the commits and the files they changed - so a branch can be read before it is merged. The diffs are the branch against the commit it forked from, the way a pull request shows them.
+- **Review changes from a terminal tab.** Right-click a Herdr tab (or its title) and choose **Review Changes in This Terminal**: the same checkout picker, for that pane's folder.
+
+## 0.5.0 (2026-11-26)
+
+- **Renamed to Herdr Handlr.** The extension is now **Herdr Handlr** (`kedasy.herdr-handlr`, was `sriharirao.herdr-cockpit`), the Herdr plugin is `kedasy.vscode-herdr-handlr` (was `sriharirao.vscode-herdr-cockpit`), and the repository is [kedasy/vscode-herdr-handlr](https://github.com/kedasy/vscode-herdr-handlr) - a fork of [sriharirao92/vscode-herdr-cockpit](https://github.com/sriharirao92/vscode-herdr-cockpit). The MIT license is unchanged, with the original copyright kept.
+- The deep links the plugin opens use the new extension id (`vscode://kedasy.herdr-handlr/...`), and the plugin installs the extension from the new repository.
+- The data folder is now `~/.herdr-handlr` (was `~/.herdr-cockpit`). A folder from an earlier name is still recognized, so an existing setup keeps working.
+- Install the plugin with `herdr plugin install kedasy/vscode-herdr-handlr/plugin`. Its settings move with the plugin id: `review_on_done` has to be set again.
+
+## 0.2.19 (2026-11-25)
+
+- The sidebar's tooltips wait a second and a half before they show up, so they don't flash up while the pointer moves across the sidebar.
+- The Usage tooltips count down to the reset ("resets in 1h 43m") instead of showing the date and time, like the reset symbol next to the bar does.
+
+## 0.2.18 (2026-11-25)
+
+- **The sidebar's own tooltips.** The browser's `title` tooltips took a second or more to show up; the sidebar draws its own instead, on agents, shells, spaces, the git line, the buttons and the Usage section. It waits before it appears, so it doesn't flash up while the pointer moves across the sidebar, and it follows the pointer (flipping over near the edge).
+- **The Usage tooltips say what's left or used.** Hovering an agent's name, one of its bars, or a chip in the folded Usage summary gives the numbers for every window: the share the bars show (what's **left**, or what you've **used**, following `herdr.usageDisplay`), the other share, when the window resets, and how fresh the numbers are.
+- Icon-only buttons and dots keep their name for screen readers, so nothing lost its label.
 
 ## 0.2.1 (2026-10-08)
 

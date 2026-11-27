@@ -30,12 +30,20 @@ export type StreamMode = 'control' | 'observe';
 export const isTakenOver = (reason?: string) => !!reason && /taken over/i.test(reason);
 
 export interface StreamHandlers {
-  onFrame(bytes: Buffer, full: boolean): void;
+  onFrame(bytes: Buffer, full: boolean): unknown;
   /** The stream ended: Herdr closed it (reason), the process exited, or it couldn't start (error). */
   onClose(info: { reason?: string; error?: string }): void;
 }
 
-export class HerdrStream {
+export interface TerminalStream {
+  input(data: string | Buffer): void;
+  resize(cols: number, rows: number): void;
+  scroll?(direction: 'up' | 'down', lines: number): void;
+  mouse?(action: 'down' | 'up' | 'drag' | 'move', button: 'left' | 'middle' | 'right', column: number, row: number, modifiers?: number): void;
+  release(): void;
+}
+
+export class HerdrStream implements TerminalStream {
   private proc: ChildProcessWithoutNullStreams;
   private buf = '';
   private closed = false;

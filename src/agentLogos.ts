@@ -37,6 +37,7 @@ export const AGENT_LOGOS: Record<string, AgentLogo> = {
   windsurf: { file: 'windsurf', mono: true },
   mistral: { file: 'mistral-color', mono: false },
   vibe: { file: 'mistral-color', mono: false },
+  mcode: { file: 'minimax-color', mono: false },
 };
 
 /** "claude" / "claude-code" / "antigravity_cli" -> logo, or undefined for agents without one. */

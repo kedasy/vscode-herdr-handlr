@@ -91,12 +91,18 @@ export interface ViewState {
   spaces: SpaceView[];
   /** Plan usage of the coding agents with local data (Claude Code, Codex, Kiro). */
   usage: ProviderUsage[];
+  /** What the usage bars show: `used` (the share used) or `remaining` (what's left). */
+  usageDisplay?: UsageDisplay;
   /** Shown at the bottom of the sidebar. */
-  versions?: { cockpit: string; herdr?: string };
+  versions?: { handlr: string; herdr?: string };
 }
+
+/** How the Usage section reads its bars. */
+export type UsageDisplay = 'used' | 'remaining';
 
 export interface ViewInputs {
   model?: Model;
+  dismissedDone: ReadonlySet<string>;
   showShells: boolean;
   since(paneId: string): number | undefined;
   git(cwd: string | undefined): GitInfo | undefined;
@@ -104,12 +110,14 @@ export interface ViewInputs {
   attached(paneId: string): boolean;
   activity(paneId: string): PaneActivity | undefined;
   usage: ProviderUsage[];
+  /** What the usage bars show: `used` (the share used) or `remaining` (what's left). */
+  usageDisplay?: UsageDisplay;
   connection: ViewConnection;
   /** `activity`: busy and recently active spaces first (orderByActivity); `herdr`: Herdr's order. */
   order?: 'activity' | 'herdr';
   /** When a space was last active (an agent changed state, it was focused), if known. */
   lastActive?(space: Space): number | undefined;
-  versions?: { cockpit: string; herdr?: string };
+  versions?: { handlr: string; herdr?: string };
 }
 
 /**
@@ -182,7 +190,8 @@ function agentView(space: Space, tab: Tab | undefined, p: Pane, i: ViewInputs): 
   if (detail && (/^[~/]/.test(detail) || detail === name)) detail = undefined;
   const act = i.activity(p.id);
   const lines = act?.output ?? [];
-  const status = p.status ?? 'unknown';
+  const dismissed = p.status === 'done' && i.dismissedDone.has(`${p.id}:${p.raw.agent?.completion_seq ?? p.raw.agent?.state_change_seq ?? 0}`);
+  const status = dismissed ? 'idle' : p.status ?? 'unknown';
   return {
     id: p.id,
     spaceId: space.id,
@@ -190,9 +199,9 @@ function agentView(space: Space, tab: Tab | undefined, p: Pane, i: ViewInputs): 
     name,
     detail,
     status,
-    stateLabel: p.stateLabel,
+    stateLabel: dismissed ? undefined : p.stateLabel,
     agentKind: kind,
-    since: i.since(p.id),
+    since: dismissed ? undefined : i.since(p.id),
     focused: p.focused,
     attached: i.attached(p.id),
     tab: meaningfulTab(tab, name),
@@ -200,7 +209,7 @@ function agentView(space: Space, tab: Tab | undefined, p: Pane, i: ViewInputs): 
       (x): x is string => !!x,
     ),
     headline: headline(lines),
-    preview: status === 'blocked' ? lines.slice(-5) : status === 'done' ? lines.slice(-3) : [],
+    preview: dismissed ? [] : status === 'blocked' ? lines.slice(-5) : status === 'done' ? lines.slice(-3) : [],
     cwd: tilde(p.cwd),
   };
 }
@@ -232,9 +241,13 @@ export function buildViewState(i: ViewInputs): ViewState {
   const spaces: SpaceView[] = ordered.map((sp) => {
     const agents: PaneView[] = [];
     const shells: PaneView[] = [];
+    const counts = emptyCounts();
     for (const tab of sp.tabs)
       for (const p of tab.panes) (p.isAgent ? agents : shells).push(p.isAgent ? agentView(sp, tab, p, i) : shellView(sp, tab, p, i));
-    for (const a of agents) totals[a.status ?? 'unknown']++;
+    for (const a of agents) {
+      totals[a.status ?? 'unknown']++;
+      counts[a.status ?? 'unknown']++;
+    }
     totals.agents += agents.length;
     totals.shells += shells.length;
     return {
@@ -244,7 +257,7 @@ export function buildViewState(i: ViewInputs): ViewState {
       status: sp.status,
       focused: sp.focused,
       mounted: i.mounted(sp),
-      counts: { ...sp.counts },
+      counts,
       git: i.git(sp.cwd),
       worktree: !!sp.worktree?.is_linked_worktree,
       tokens: Object.values(sp.tokens),
@@ -259,5 +272,5 @@ export function buildViewState(i: ViewInputs): ViewState {
     .sort((a, b) => rank[a.status!]! - rank[b.status!]! || (a.since ?? 0) - (b.since ?? 0));
   // Usage only for the agents running in Herdr right now.
   const running = new Set(spaces.flatMap((s) => s.agents.map((a) => (a.agentKind ?? '').toLowerCase())));
-  return { connected: !!i.model, connection: i.connection, showShells: i.showShells, totals, attention, spaces, usage: i.usage.filter((u) => running.has(u.id)), versions: i.versions };
+  return { connected: !!i.model, connection: i.connection, showShells: i.showShells, totals, attention, spaces, usage: i.usage.filter((u) => running.has(u.id)), usageDisplay: i.usageDisplay, versions: i.versions };
 }

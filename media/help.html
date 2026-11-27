@@ -1,12 +1,16 @@
-<!-- Body of the "Herdr Cockpit: How to Read the Sidebar" page (src/help.ts wraps it).
+<!-- Body of the "Herdr Handlr: How to Read the Sidebar" page (src/help.ts wraps it).
      Examples use the sidebar's own classes from panel.css, so they look exactly like the real thing.
      [data-logo] avatars are filled in by help.js; the SETTINGS marker below becomes the live settings table. -->
 <header class="doc-head">
-  <div class="doc-title"><span class="codicon codicon-question"></span> How to read the Herdr Cockpit sidebar</div>
+  <div class="doc-title"><span class="codicon codicon-question"></span> How to read the Herdr Handlr sidebar</div>
   <p class="lede">
     The sidebar is a live view of your Herdr server: every space, the agents and shells in it, and what each one is
-    doing. Nothing runs inside the editor. Agents and shells keep running in Herdr, and the terminal tabs Herdr Cockpit opens
+    doing. Nothing runs inside the editor. Agents and shells keep running in Herdr, and the terminal tabs Herdr Handlr opens
     are live views of Herdr's panes. Works in VS Code, Cursor, Kiro and Positron, on macOS and Linux.
+  </p>
+  <p class="lede">
+    Every tooltip in the sidebar is the sidebar's own: hold the pointer still on anything and the
+    tooltip is there a second and a half later, instead of the browser's usual one or so.
   </p>
   <nav class="toc">
     <a href="#start">Getting started</a><a href="#top-bar">Header</a><a href="#usage">Usage</a><a href="#needs-you">Needs you</a><a href="#spaces">Spaces</a><a href="#git">Git line</a>
@@ -19,22 +23,22 @@
 <section id="start">
   <h2>Getting started</h2>
   <ol>
-    <li><b>Open the Cockpit window.</b> A window opened without a folder (a new window, or the editor's first launch) asks
-      <b>Working with agents?</b>: click <b>Open Herdr Cockpit</b>. Or use <span class="codicon codicon-ellipsis"></span> → <b>Set Up Cockpit Window</b>.
-      The Cockpit window is made for Herdr: its first folder never changes, so switching spaces never restarts your extensions (see <a href="#follow">the Cockpit window</a>).</li>
+    <li><b>Open the Handlr window.</b> A window opened without a folder (a new window, or the editor's first launch) asks
+      <b>Working with agents?</b>: click <b>Open Herdr Handlr</b>. Or use <span class="codicon codicon-ellipsis"></span> → <b>Set Up Handlr Window</b>.
+      The Handlr window is made for Herdr: its first folder never changes, so switching spaces never restarts your extensions (see <a href="#follow">the Handlr window</a>).</li>
     <li><b>Make sure Herdr runs.</b> If it doesn't, the sidebar offers <b>Start Herdr</b> (see <a href="#offline">When Herdr isn't running</a>).</li>
     <li><b>Click a space.</b> Its folder opens in the window and every agent and shell opens as a terminal tab.</li>
     <li><b>Optional:</b> the <a href="#plugin">Herdr plugin</a> jumps here from Herdr in your terminal, and <b>Show plan limits…</b> in <a href="#usage">Usage</a> adds Claude Code's limits.</li>
   </ol>
-  <p>The same steps are in the <b>Get started with Herdr Cockpit</b> walkthrough (Command Palette: <b>Welcome: Open Walkthrough…</b>).</p>
-  <p><button class="btn secondary" data-cmd="setupHub">Set up Cockpit window</button> <button class="btn secondary" data-cmd="installPlugin">Install the Herdr plugin</button></p>
+  <p>The same steps are in the <b>Get started with Herdr Handlr</b> walkthrough (Command Palette: <b>Welcome: Open Walkthrough…</b>).</p>
+  <p><button class="btn secondary" data-cmd="setupHub">Set up Handlr window</button> <button class="btn secondary" data-cmd="installPlugin">Install the Herdr plugin</button></p>
 </section>
 
 <section id="top-bar">
   <h2>Header</h2>
   <p>The top of the view has two rows: VS Code's title bar for the view, then the sidebar's own toolbar.</p>
   <div class="demo titlebar">
-    <span class="tb-title">HERDR COCKPIT</span>
+    <span class="tb-title">HERDR HANDLR</span>
     <span class="tb-icons"><span class="icon-btn"><span class="codicon codicon-question"></span></span><span class="icon-btn"><span class="codicon codicon-ellipsis"></span></span></span>
   </div>
   <table>
@@ -43,7 +47,7 @@
     <tr><td><span class="codicon codicon-ellipsis"></span> → <b>Start Herdr</b></td><td>Only while Herdr isn't running: starts it in the background. See <a href="#offline">When Herdr isn't running</a>.</td></tr>
     <tr><td><span class="codicon codicon-ellipsis"></span> → <b>Follow Herdr Focus</b></td><td>On/off (checked when on). When you switch spaces in Herdr itself, this window switches too. See <a href="#follow">Follow mode</a>.</td></tr>
     <tr><td><span class="codicon codicon-ellipsis"></span> → <b>Open Herdr TUI</b></td><td>Opens Herdr's own full-screen interface in an editor tab (also starts the Herdr server if it isn't running).</td></tr>
-    <tr><td><span class="codicon codicon-ellipsis"></span> → <b>Set Up Cockpit Window</b></td><td>Opens a dedicated VS Code window for Herdr. See <a href="#follow">the Cockpit window</a>.</td></tr>
+    <tr><td><span class="codicon codicon-ellipsis"></span> → <b>Set Up Handlr Window</b></td><td>Opens a dedicated VS Code window for Herdr. See <a href="#follow">the Handlr window</a>.</td></tr>
     <tr><td><span class="codicon codicon-ellipsis"></span> → <b>Refresh</b></td><td>Re-reads everything from Herdr now. Rarely needed: the view updates by itself.</td></tr>
     <tr><td><span class="codicon codicon-ellipsis"></span> → <b>Settings</b></td><td>Opens this extension's settings (listed <a href="#settings">below</a>).</td></tr>
     <tr><td><span class="codicon codicon-ellipsis"></span> → <b>Show Raw Session Snapshot</b></td><td>Everything Herdr reports, as JSON. For troubleshooting.</td></tr>
@@ -67,35 +71,50 @@
   </table>
   <p>Further down, <b>Usage</b> and <b>Spaces</b> are section headings: click <b>Usage</b> to fold it, and use the
     <span class="codicon codicon-add"></span> next to <b>Spaces</b> to create a space. Every action is also in the Command
-    Palette (<!--PALETTE-->) under <b>Herdr Cockpit:</b>, for example <b>Herdr Cockpit: New Space…</b></p>
+    Palette (<!--PALETTE-->) under <b>Herdr Handlr:</b>, for example <b>Herdr Handlr: New Space…</b></p>
 </section>
 
 <section id="usage">
   <h2>Usage</h2>
-  <p>How much of each agent's plan you've used, for the agents <b>running in Herdr right now</b>: close every Codex pane
+  <p>How much of each agent's plan is left, for the agents <b>running in Herdr right now</b>: close every Codex pane
     and Codex disappears from here (and isn't checked). Refreshed once a minute while the sidebar is visible. Click
     <b>Usage</b> to fold it into a one-line summary (each agent's 5-hour window, or Kiro's month). With none of these agents
     running, the section is hidden.</p>
+  <p>Hover anything in the Usage section - a provider's name, one of its bars, or a chip in the folded summary - and
+    hold still for a moment: a tooltip with the numbers spelled out comes up. It says how much of each window is
+    <b>left</b> or <b>used</b> (the same way round as the bars, see <code>herdr.usageDisplay</code>), when the window
+    resets, and where the numbers came from.</p>
   <div class="demo">
     <div class="usage">
+      <div class="usage-row"><div class="avatar logo small" data-logo="mcode"></div><div class="main">
+        <div class="line1"><span class="name">MiniMax</span><span class="umeta">live</span></div>
+        <div class="meter lvl-ok"><span class="ml">5h</span><span class="bar"><span class="fill w89"></span></span><span class="pct">89%</span><span class="reset">↻ 3h 20m</span></div>
+        <div class="meter lvl-high"><span class="ml">7d</span><span class="bar"><span class="fill w4"></span></span><span class="pct">4%</span><span class="reset">↻ 24h 41m</span></div></div></div>
       <div class="usage-row"><div class="avatar logo small" data-logo="claude"></div><div class="main">
         <div class="line1"><span class="name">Claude Code</span><span class="umeta">as of 2m ago</span></div>
-        <div class="meter lvl-warn"><span class="ml">5h</span><span class="bar"><span class="fill w72"></span></span><span class="pct">72%</span><span class="reset">↻ 1h 19m</span></div>
-        <div class="meter lvl-ok"><span class="ml">7d</span><span class="bar"><span class="fill w18"></span></span><span class="pct">18%</span><span class="reset">↻ 2d 23h</span></div>
+        <div class="meter lvl-warn"><span class="ml">5h</span><span class="bar"><span class="fill w28"></span></span><span class="pct">28%</span><span class="reset">↻ 1h 19m</span></div>
+        <div class="meter lvl-ok"><span class="ml">7d</span><span class="bar"><span class="fill w82"></span></span><span class="pct">82%</span><span class="reset">↻ 2d 23h</span></div>
         <div class="ustat">This session: <b>1.7M</b> tokens</div></div></div>
       <div class="usage-row"><div class="avatar logo small" data-logo="codex"></div><div class="main">
         <div class="line1"><span class="name">Codex</span><span class="umeta">Business · live</span></div>
-        <div class="meter lvl-high"><span class="ml">5h</span><span class="bar"><span class="fill w91"></span></span><span class="pct">91%</span><span class="reset">↻ 24m</span></div></div></div>
+        <div class="meter lvl-high"><span class="ml">5h</span><span class="bar"><span class="fill w9"></span></span><span class="pct">9%</span><span class="reset">↻ 24m</span></div></div></div>
       <div class="usage-row"><div class="avatar logo small" data-logo="kiro"></div><div class="main">
         <div class="line1"><span class="name">Kiro</span></div>
-        <div class="meter lvl-ok"><span class="ml">mo</span><span class="bar"><span class="fill w18"></span></span><span class="pct">18%</span><span class="reset">↻ 26d</span></div>
+        <div class="meter lvl-ok"><span class="ml">mo</span><span class="bar"><span class="fill w82"></span></span><span class="pct">82%</span><span class="reset">↻ 26d</span></div>
         <div class="ustat"><b>182.4</b> / 1,000 credits this month · 6.1 today</div></div></div>
     </div>
   </div>
   <dl>
     <dt>Bars (5h, 7d)</dt>
-    <dd>The share of your plan's 5-hour and weekly limits used, and when each window resets (<b>↻</b>). Blue below 60%,
-      orange from 60%, red from 85%. <b>reset</b> means the window has started over since the agent last reported, so it's at 0%.</dd>
+    <dd>How much of your plan's 5-hour and weekly limits is <b>left</b>, and when each window resets (<b>↻</b>). Setting
+      <code>herdr.usageDisplay</code> = <code>used</code> turns them around: the share you've used instead, for every agent.
+      The colours always follow how much you've <b>used</b>, whichever way the bars read: blue below 60%, orange from 60%, red
+      from 85% - so a model that has run out is red either way. <b>reset</b> means the window has started over since the agent
+      last reported, so it's at 0%.</dd>
+    <dt>Tooltips</dt>
+    <dd>Hover a provider's name, one of its bars, or a chip in the folded summary. The tooltip gives the same numbers as the
+      bars, worded the same way round (what's <b>left</b>, or what you've <b>used</b>, following
+      <code>herdr.usageDisplay</code>), plus the other share, when the window resets and how fresh the numbers are.</dd>
     <dt>live / as of</dt>
     <dd><b>live</b>: fetched from the provider just now. <b>as of …</b>: when the agent last reported the numbers; they update while you use it.</dd>
     <dt>Codex</dt>
@@ -117,6 +136,14 @@
       allowance with other tools, so click <b>Set monthly credits…</b> once and enter the number from Kiro's <code>/usage</code>
       (setting <code>herdr.kiroMonthlyCredits</code>); the <b>mo</b> bar then shows how much of it you've used, renewing on the 1st.
       "Used" counts Kiro CLI on this machine only (not the Kiro IDE or other computers), and the calendar month stands in for your billing cycle.</dd>
+    <dt>MiniMax Code</dt>
+    <dd>Live: how much of your MiniMax plan is left in the 5-hour and the weekly window, the same numbers the CLI
+      shows in <code>/status</code>. MiniMax keeps those numbers on its servers, so the sidebar asks MiniMax for them the same way
+      the CLI does: it reads the access token the CLI logged in with (from <code>~/.minimax</code>) and sends it to MiniMax's own API.
+      Nothing else is sent and no token is stored. This is the one place Handlr reads a login, so the setting
+      <code>herdr.minimaxUsage</code> is <b>off</b> until you turn it on. MiniMax stays in the list as long as one of its sessions is
+      running: if the numbers can't be fetched (the CLI's token expires while you're away, and the CLI refreshes it the next time you
+      use MiniMax Code), the last ones stay with the reason underneath.</dd>
   </dl>
 </section>
 
@@ -158,7 +185,7 @@
       <div class="space-meta"><span class="m branch"><span class="codicon codicon-git-branch"></span><span class="bn">main</span><span class="age">3d</span></span><span class="m muted"><span class="codicon codicon-check"></span>synced</span><span class="m clean"><span class="codicon codicon-pass"></span>clean</span></div>
     </section>
   </div>
-  <p>The bottom of the sidebar shows the versions: Herdr Cockpit's, and Herdr's while connected (for example <b>Herdr Cockpit v0.2.6 · Herdr 0.9.3</b>).</p>
+  <p>The bottom of the sidebar shows the versions: Herdr Handlr's, and Herdr's while connected (for example <b>Herdr Handlr v0.2.6 · Herdr 0.9.3</b>).</p>
   <p><b>Order:</b> spaces with an agent working or waiting on you come first, then the most recently active ones (an agent started, finished or asked something, or you switched to the space here or in Herdr). The order is remembered across reloads. To keep Herdr's own order, set <code>herdr.spaceOrder</code> to <code>herdr</code>.</p>
   <dl>
     <dt>Click the space name</dt>
@@ -192,7 +219,7 @@
     <tr><td><span class="space-meta inline"><span class="g-staged"><span class="codicon codicon-circle-filled"></span>2 staged</span></span></td><td>Changes added to the index, ready to commit.</td></tr>
     <tr><td><span class="space-meta inline"><span class="g-modified"><span class="codicon codicon-circle-filled"></span>3 modified</span></span></td><td>Tracked files changed but not staged.</td></tr>
     <tr><td><span class="space-meta inline"><span class="g-new"><span class="codicon codicon-add"></span>1 new</span></span></td><td>Untracked files.</td></tr>
-    <tr><td><span class="space-meta inline"><span class="m changes"><span class="review"><span class="codicon codicon-diff"></span>Review</span></span></span></td><td>Click the change counts or <b>Review</b> to list the changed files and open side-by-side diffs (last commit ↔ working tree). Pick one file or open them all.</td></tr>
+    <tr><td><span class="space-meta inline"><span class="m changes"><span class="review"><span class="codicon codicon-diff"></span>Review</span></span></span></td><td>Click the change counts or <b>Review</b> to list the changed files and open side-by-side diffs (last commit ↔ working tree). Pick one file or open them all. If the repository has worktrees, you first choose which checkout to review: the main checkout or one of the worktrees of the current session - the ones Herdr manages, the ones an agent is working in, and the ones created while the session has been running. Worktrees left over from earlier sessions are not listed.</td></tr>
   </table>
 </section>
 
@@ -205,12 +232,12 @@
       Then name it and choose what to start. The window switches to the new space.</dd>
     <dt><span class="codicon codicon-add"></span> New tab (bottom of a space card, or right-click a space)</dt>
     <dd>Choose <b>Shell</b>, <b>Shell with a name…</b> or an agent. The agents listed first come from the
-      <code>herdr.agents</code> setting; <b>More agents…</b> lists every agent Herdr can start. The tab opens right away;
+      <code>herdr.agents</code> setting; <b>More agents…</b> lists every agent the extension can start. The tab opens right away;
       an agent starts in it in the background (a notification shows progress).</dd>
     <dt>The terminal's <span class="codicon codicon-add"></span> and <b>Split Terminal</b> buttons</dt>
-    <dd>In the Cockpit window, a plain <b>+</b> creates a Herdr shell tab in the current space: the space of the terminal
+    <dd>In the Handlr window, a plain <b>+</b> creates a Herdr shell tab in the current space: the space of the terminal
       you're in, else the space mounted in the window, else the one focused in Herdr. Its <span class="codicon codicon-chevron-down"></span>
-      dropdown has <b>Herdr Shell</b>, <b>Herdr: Claude</b>, <b>Codex</b>, <b>Kiro</b>, <b>Cursor</b> and <b>Other Agent…</b>, plus your normal local
+      dropdown has <b>Herdr Shell</b>, <b>Herdr: Claude</b>, <b>Codex</b>, <b>Kiro</b>, <b>Cursor</b>, <b>MiniMax</b> and <b>Other Agent…</b>, plus your normal local
       shells. In other windows the Herdr entries are in the dropdown only. <b>Split Terminal</b> on a Herdr tab splits that pane in Herdr,
       next to it in the same Herdr tab (in the editor area; in the bottom panel a split creates a new Herdr tab). If Herdr isn't reachable, + opens a local shell.</dd>
     <dt>Rename… (right-click)</dt>
@@ -224,6 +251,9 @@
   </dl>
   <p class="note">Herdr can report an agent as started even when that agent isn't installed. If a new agent tab shows
     "command not found", install the agent's CLI first.</p>
+  <p class="note">Some agents aren't in Herdr's own list yet, such as <b>MiniMax Code</b> (<code>mcode</code>). The extension starts
+    those itself: it runs the command in the new pane, and offers to install the CLI when it isn't on this machine.
+    With the herdr-core backend the CLI is the terminal's program, so it shows up as an agent like the others.</p>
 </section>
 
 <section id="agents">
@@ -257,7 +287,7 @@
     <dt><span class="codicon codicon-chevron-down"></span> Details</dt><dd>Shows the rest: the full summary of the latest reply (or, for a blocked or done agent, the end of its screen), chips for the Herdr tab, model and other metadata, and the working folder. Click again (or press <kbd>←</kbd>) to hide. Each row remembers its choice.</dd>
     <dt>Small blue dot after the name</dt><dd>The pane that is focused in Herdr.</dd>
     <dt>Click the row</dt><dd>Opens the agent in a terminal tab (or brings its tab forward).</dd>
-    <dt><span class="codicon codicon-diff"></span> on hover</dt><dd><b>Review changes</b>: the changed files in the agent's folder, with diffs.</dd>
+    <dt><span class="codicon codicon-diff"></span> on hover</dt><dd><b>Review changes</b>: the changed files in the agent's folder, with diffs. With worktrees, you first pick the checkout to read: for an agent, the worktree that agent's own screen names (Codex shows it in its status bar) plus the main checkout; for a space, the worktrees of the current session. A worktree also shows the commits its branch adds on top of the main branch, so you can review a branch before it is merged.</dd>
   </dl>
   <table>
     <tr><th>Status</th><th>Meaning</th><th>Alerts you</th></tr>
@@ -303,7 +333,7 @@
   <ul>
     <li>Click any agent or shell row to open it in a VS Code terminal tab. The tab has the <b>same name</b> as the row and the agent's logo as its icon. Clicking again brings the existing tab forward.</li>
     <li>Agents open with <b>takeover</b>: your keystrokes go to the agent from this tab.</li>
-    <li><b>One client controls a pane at a time.</b> When another one takes it (a Cockpit window in another editor, or <code>herdr attach</code> in a terminal), the tab keeps showing the pane live but read-only, with a yellow note on its bottom row saying who has it, for example <b>Kiro is using this pane · type here to take it back</b>. The first key you press takes control back; that key isn't sent, so it can't answer an agent's question by accident. Selecting and copying still work while it's read-only. A notification says which panes were taken, with <b>Take Back</b> (setting <code>herdr.notifyOnTakeover</code>). Clicking the pane or its space in the sidebar takes it back too.</li>
+    <li><b>One client controls a pane at a time.</b> When another one takes it (a Handlr window in another editor, or <code>herdr attach</code> in a terminal), the tab keeps showing the pane live but read-only, with a yellow note on its bottom row saying who has it, for example <b>Kiro is using this pane · type here to take it back</b>. The first key you press takes control back; that key isn't sent, so it can't answer an agent's question by accident. Selecting and copying still work while it's read-only. A notification says which panes were taken, with <b>Take Back</b> (setting <code>herdr.notifyOnTakeover</code>). Clicking the pane or its space in the sidebar takes it back too.</li>
     <li><b>Selecting and copying text</b> works like the Herdr TUI: drag to select, double-click a word, triple-click a line. The text is copied when you let go: a green <b>Copied to clipboard</b> note flashes at the bottom of the tab, and the status bar says how many characters. Keep dragging past the top or bottom of the tab and it scrolls the pane's scrollback for you, selecting as it goes (faster the longer you hold). The mouse wheel scrolls the scrollback too.</li>
     <li><b>Deleting selected text</b>: select part of the line you're typing (a shell command, or the input of Claude Code or Codex) and press Backspace or Delete. The tab moves the cursor to the end of the selection and erases it, like an editor. Typing replaces the selection the same way. It works on one line at a time; elsewhere Backspace does what it always does.</li>
     <li><b>Option+click</b> (Alt+click) on the line you're typing moves the cursor there. <b>Shift+click</b> extends a selection (macOS).</li>
@@ -313,11 +343,11 @@
     <li><b>⌘+click (Ctrl+click) a file path</b> such as <code>src/app.ts:42</code> to open it at that line, beside the tab. Paths are resolved from the pane's folder.</li>
     <li>Right-click opens the editor's terminal menu (with Find and Open Output). Selected text is already copied when you let go; to make right-click paste, set <code>terminal.integrated.rightClickBehavior</code> to <code>paste</code>.</li>
     <li>A click without dragging goes to the program in the pane (Herdr 0.9.2 or newer), so buttons in mouse-aware programs such as Kiro still work.</li>
-    <li>Herdr Cockpit draws these tabs from Herdr's live stream of the pane; there is no shell inside them, so every key goes straight to the agent or shell in Herdr.</li>
+    <li>Herdr Handlr draws these tabs from Herdr's live stream of the pane; there is no shell inside them, so every key goes straight to the agent or shell in Herdr.</li>
     <li><b>Closing a tab with its X closes it in Herdr too</b> (setting <code>herdr.closeTabInHerdr</code>). An idle shell closes right away. For an agent, a shell that's running something, or a space's last tab (Herdr then closes the space), it asks first: <b>Keep Running</b> leaves it in Herdr. Switching spaces, and closing or reloading the window, never close anything in Herdr: those tabs only detach.</li>
     <li>The terminal <b>+</b> creates a new tab in the current Herdr space, and <b>Split Terminal</b> on a Herdr tab splits that pane in Herdr (in the editor area; in the bottom panel a split makes a new Herdr tab). A pane you close in Herdr closes its tab here.</li>
     <li><b>Renaming</b> a tab (right-click → Rename) renames the shell's pane in Herdr, or the agent (agent names become lowercase, like <code>reviewer-bot</code>). A pane renamed in Herdr renames its tab here within a few seconds.</li>
-    <li>In the Cockpit window, tabs show only their name. Elsewhere VS Code adds the folder name after it; to hide that in every window, set <code>terminal.integrated.tabs.description</code> to <code>${task}</code> in your user settings.</li>
+    <li>In the Handlr window, tabs show only their name. Elsewhere VS Code adds the folder name after it; to hide that in every window, set <code>terminal.integrated.tabs.description</code> to <code>${task}</code> in your user settings.</li>
     <li>Clicking a space opens all its panes as tabs, in order: agents (most urgent first), then shells.</li>
     <li>Switching spaces closes the previous space's tabs (setting <code>herdr.closeTerminalsOnSwitch</code>). Tabs open in the editor area, the editor area split into agents (left) and shells (right), or the bottom panel (<code>herdr.terminalLocation</code>).</li>
   </ul>
@@ -327,8 +357,8 @@
   <h2>More actions (right-click)</h2>
   <table>
     <tr><th>On</th><th>Actions</th></tr>
-    <tr><td>Space</td><td><b>New Tab…</b> · <b>Switch to Space</b> · <b>Mount Space Alongside (Pin)</b>: add its folder without removing the current one · <b>Unmount Space</b>: remove its folder from this window · <b>Review Agent Changes</b> · <b>Rename…</b> · <b>Close in Herdr…</b> · <b>Show Raw Herdr Record</b></td></tr>
-    <tr><td>Agent</td><td><b>Attach Terminal</b> · <b>Review Agent Changes</b> · <b>Rename…</b> · <b>Close in Herdr…</b> · <b>Show Raw Herdr Record</b></td></tr>
+    <tr><td>Space</td><td><b>New Tab…</b> · <b>Switch to Space</b> · <b>Mount Space Alongside (Pin)</b>: add its folder without removing the current one · <b>Unmount Space</b>: remove its folder from this window · <b>Review Changes…</b> · <b>Rename…</b> · <b>Close in Herdr…</b> · <b>Show Raw Herdr Record</b></td></tr>
+    <tr><td>Agent</td><td><b>Attach Terminal</b> · <b>Review Changes…</b> · <b>Rename…</b> · <b>Close in Herdr…</b> · <b>Show Raw Herdr Record</b></td></tr>
     <tr><td>Shell</td><td><b>Attach Terminal</b> · <b>Rename…</b> · <b>Close in Herdr…</b> · <b>Show Raw Herdr Record</b></td></tr>
   </table>
   <p class="note">"Show Raw Herdr Record" opens everything Herdr reports about the item as JSON, useful when something looks wrong.</p>
@@ -344,27 +374,27 @@
 </section>
 
 <section id="follow">
-  <h2>Follow mode and the Cockpit window</h2>
+  <h2>Follow mode and the Handlr window</h2>
   <p><b>Follow mode</b> (<span class="codicon codicon-ellipsis"></span> menu → <b>Follow Herdr Focus</b>): when you switch spaces in Herdr itself, this window switches too.
-    To avoid hijacking unrelated windows it only acts in the Cockpit window, or in a window where you've already switched a space from the sidebar.</p>
-  <p>The <b>Cockpit window</b> (<span class="codicon codicon-ellipsis"></span> menu → <b>Set Up Cockpit Window</b>) is a dedicated VS Code window for Herdr. Its first folder never changes, so switching spaces never restarts your extensions. In the Cockpit window, terminal tabs show
-    just their name, and VS Code's terminal <b>+</b> creates Herdr tabs (see <a href="#create">Create</a>). The first time a Cockpit window opens, it opens this sidebar for you. The Cockpit window opens without the editor's Welcome page, and opening a space closes it in any window.</p>
-  <p><b>Cockpit windows in several editors</b> (say VS Code and Kiro) can follow Herdr at the same time. When they follow the same space switch, a pane another window already has stays with that window and shows here read-only (see <a href="#terminals">Terminal tabs</a>); type in its tab to take it.</p>
-  <p>A window opened without a folder (a new window, or the editor's first launch) asks whether to open Herdr Cockpit there (setting <code>herdr.offerHubOnStartup</code>; <b>Don't Ask Again</b> turns it off). It doesn't ask when a Cockpit window is already open.</p>
-  <p>Clicking a space in any other window asks first: switching spaces there would make it an untitled workspace (or add folders to your own workspace). <b>Open Cockpit Window</b> opens that space in the Cockpit window instead; <b>Use This Window</b> switches here, and the window remembers your choice. A window with no folder always uses the Cockpit window.</p>
-  <p><button class="btn secondary" data-cmd="setupHub">Set up Cockpit window</button></p>
+    To avoid hijacking unrelated windows it only acts in the Handlr window, or in a window where you've already switched a space from the sidebar.</p>
+  <p>The <b>Handlr window</b> (<span class="codicon codicon-ellipsis"></span> menu → <b>Set Up Handlr Window</b>) is a dedicated VS Code window for Herdr. Its first folder never changes, so switching spaces never restarts your extensions. In the Handlr window, terminal tabs show
+    just their name, and VS Code's terminal <b>+</b> creates Herdr tabs (see <a href="#create">Create</a>). The first time a Handlr window opens, it opens this sidebar for you. The Handlr window opens without the editor's Welcome page, and opening a space closes it in any window.</p>
+  <p><b>Handlr windows in several editors</b> (say VS Code and Kiro) can follow Herdr at the same time. When they follow the same space switch, a pane another window already has stays with that window and shows here read-only (see <a href="#terminals">Terminal tabs</a>); type in its tab to take it.</p>
+  <p>A window opened without a folder (a new window, or the editor's first launch) asks whether to open Herdr Handlr there (setting <code>herdr.offerHubOnStartup</code>; <b>Don't Ask Again</b> turns it off). It doesn't ask when a Handlr window is already open.</p>
+  <p>Clicking a space in any other window asks first: switching spaces there would make it an untitled workspace (or add folders to your own workspace). <b>Open Handlr Window</b> opens that space in the Handlr window instead; <b>Use This Window</b> switches here, and the window remembers your choice. A window with no folder always uses the Handlr window.</p>
+  <p><button class="btn secondary" data-cmd="setupHub">Set up Handlr window</button></p>
 </section>
 
 <section id="plugin">
   <h2>The Herdr plugin: from Herdr's terminal to here</h2>
-  <p>The companion Herdr plugin works from Herdr's side. Run its actions with the keys its setup offers to add, or from a terminal with <code>herdr plugin action invoke sriharirao.vscode-herdr-cockpit.open</code> (or <code>.open-file</code>, <code>.review</code>, <code>.status</code>, <code>.setup</code>):</p>
+  <p>The companion Herdr plugin works from Herdr's side. Run its actions with the keys its setup offers to add, or from a terminal with <code>herdr plugin action invoke kedasy.vscode-herdr-handlr.open</code> (or <code>.open-file</code>, <code>.review</code>, <code>.status</code>, <code>.setup</code>):</p>
   <dl>
-    <dt>Open in editor <kbd>prefix</kbd>+<kbd>shift</kbd>+<kbd>e</kbd></dt><dd>Opens the Cockpit window on the space you're in, with the focused pane's tab in front.</dd>
+    <dt>Open in editor <kbd>prefix</kbd>+<kbd>shift</kbd>+<kbd>e</kbd></dt><dd>Opens the Handlr window on the space you're in, with the focused pane's tab in front.</dd>
     <dt>Open selected file in editor <kbd>prefix</kbd>+<kbd>shift</kbd>+<kbd>o</kbd></dt><dd>Select a location in any pane (<code>src/app.ts:42:7</code>, <code>app.ts(42,7)</code>, <code>app.ts#L42</code>, a Python traceback line) and it opens here at that line.</dd>
-    <dt>Review changes in editor</dt><dd>The focused pane's repository changes as diffs. With <code>review_on_done = true</code> in the plugin's config, this happens by itself when an agent finishes.</dd>
-    <dt>Status</dt><dd>Which editors have Herdr Cockpit and whether the Cockpit window is connected.</dd>
+    <dt>Review changes in editor</dt><dd>The focused pane's repository changes as diffs, in the checkout you pick (the main one or any of its worktrees). With <code>review_on_done = true</code> in the plugin's config, this happens by itself when an agent finishes.</dd>
+    <dt>Status</dt><dd>Which editors have Herdr Handlr and whether the Handlr window is connected.</dd>
   </dl>
-  <p>Links from the plugin always open in the Cockpit window: another window passes them on and brings the Cockpit window up. A link for a different Herdr session asks before switching.</p>
+  <p>Links from the plugin always open in the Handlr window: another window passes them on and brings the Handlr window up. A link for a different Herdr session asks before switching.</p>
   <p><button class="btn secondary" data-cmd="installPlugin">Install the Herdr plugin</button></p>
 </section>
 
@@ -378,13 +408,13 @@
     <tr><td>Herdr stopped unexpectedly</td><td>It crashed and left its socket file behind. <b>Start Herdr</b> is safe: Herdr restores your spaces, tabs and folders.
       Agents with a Herdr integration (such as Claude Code) resume their sessions; others come back as shells.</td></tr>
     <tr><td>Herdr isn't installed</td><td><b>Install Herdr</b> opens herdr.dev. If it is installed somewhere unusual, set <code>herdr.binaryPath</code> (user settings).</td></tr>
-    <tr><td>This Herdr version isn't compatible</td><td>Herdr and Herdr Cockpit speak different protocol versions: update Herdr (<code>herdr update</code>) or Herdr Cockpit.</td></tr>
+    <tr><td>This Herdr version isn't compatible</td><td>Herdr and Herdr Handlr speak different protocol versions: update Herdr (<code>herdr update</code>) or Herdr Handlr.</td></tr>
     <tr><td>Herdr isn't answering</td><td>The server runs but doesn't respond: <b>Retry</b>, or <b>Copy diagnostics</b> for a bug report.</td></tr>
   </table>
   <dl>
-    <dt>Opening the Cockpit window with Herdr stopped</dt>
-    <dd>The first time, Herdr Cockpit asks whether to start Herdr whenever the Cockpit window opens: <b>Always Start Herdr</b>, <b>Not Now</b> (ask again
-      next time) or <b>Never</b>. Change it later with the <code>herdr.startServer</code> setting. Herdr Cockpit never starts a second server for a
+    <dt>Opening the Handlr window with Herdr stopped</dt>
+    <dd>The first time, Herdr Handlr asks whether to start Herdr whenever the Handlr window opens: <b>Always Start Herdr</b>, <b>Not Now</b> (ask again
+      next time) or <b>Never</b>. Change it later with the <code>herdr.startServer</code> setting. Herdr Handlr never starts a second server for a
       session that already has one.</dd>
     <dt>Short interruptions</dt>
     <dd>If the connection drops briefly (for example while Herdr updates), the sidebar keeps the last view, greyed out, with
@@ -393,14 +423,14 @@
     <dt>If Herdr stops while you work</dt>
     <dd>You get one notification (your agents stopped with it), the status bar shows <span class="codicon codicon-debug-disconnect"></span> <b>Herdr</b>,
       and the badge is cleared. Open terminal tabs keep their last screen with a note that the stream ended; close them, or let
-      Herdr Cockpit reopen them when Herdr is back.</dd>
+      Herdr Handlr reopen them when Herdr is back.</dd>
     <dt>When Herdr is back</dt>
-    <dd>Herdr Cockpit offers <b>Reopen the tabs for</b> the space you had open. That replaces the ended tabs with fresh ones (pane ids change when
+    <dd>Herdr Handlr offers <b>Reopen the tabs for</b> the space you had open. That replaces the ended tabs with fresh ones (pane ids change when
       Herdr restarts, so it finds the space by name).</dd>
     <dt>Meanwhile</dt>
     <dd>VS Code's terminal <b>+</b> opens ordinary local shells (it tells you once). <b>New Space</b> and <b>New Tab</b> offer to start Herdr first.</dd>
     <dt>Copy diagnostics</dt>
-    <dd>Copies Herdr Cockpit's and VS Code's versions, the herdr path and socket path it uses, Herdr's own status report and the connection state,
+    <dd>Copies Herdr Handlr's and VS Code's versions, the herdr path and socket path it uses, Herdr's own status report and the connection state,
       for a bug report. It includes local file paths, so check it before sharing.</dd>
   </dl>
   <p><button class="btn" data-cmd="startServer"><span class="codicon codicon-play"></span> Start Herdr</button></p>
@@ -425,41 +455,44 @@
   <h2>Privacy and safety</h2>
   <ul>
     <li>Everything shown comes from your Herdr server and from files on this machine. Shell output, agent screens and usage
-      numbers never leave your computer. The only network request is Codex's own usage check, which Codex makes with its own login.</li>
-    <li>Herdr Cockpit never reads the agents' logins or tokens. Claude's plan limits come only from the status line you opt into.</li>
+      numbers never leave your computer. The only network requests are Codex's own usage check, which Codex makes with its own
+      login, and MiniMax's usage check (only when you turn on <code>herdr.minimaxUsage</code>).</li>
+    <li>Herdr Handlr never reads the agents' logins or tokens, except for MiniMax Code when you turn on
+      <code>herdr.minimaxUsage</code>: it then reads the access token the CLI already stored in <code>~/.minimax</code> and sends
+      it to MiniMax, so MiniMax can answer. Claude's plan limits come only from the status line you opt into.</li>
     <li>The git line runs only in trusted VS Code windows (<b>Workspace Trust</b> is the safety boundary, as for VS Code's own
       git support). On top of that, every git call switches off the commands a repository can define for itself that are
       known to run during a status check (fsmonitor, file filters, signature checks, hooks, fetching), and skips the folder
       entirely if it can't. Only trust windows you'd let run code from the repositories in your spaces.</li>
     <li><code>herdr.binaryPath</code> and <code>herdr.socketPath</code> count only in your user settings: a repository's own settings
-      can't choose the program Herdr Cockpit runs.</li>
+      can't choose the program Herdr Handlr runs.</li>
   </ul>
 </section>
 
 <section id="trouble">
   <h2>Troubleshooting</h2>
   <dl>
-    <dt>A tab says another window or client "is using this pane"</dt><dd>Another client took the pane over: a Cockpit window in another editor (it says which), another window of this editor, or something else such as <code>herdr attach</code> ("another Herdr client"). Herdr lets only one of them type into a pane. The tab stays live, read-only: type in it to take the pane back. To stop two editors from taking panes from each other, keep one Cockpit window, or turn off <b>Follow Herdr Focus</b> in the one you aren't using.</dd>
+    <dt>A tab says another window or client "is using this pane"</dt><dd>Another client took the pane over: a Handlr window in another editor (it says which), another window of this editor, or something else such as <code>herdr attach</code> ("another Herdr client"). Herdr lets only one of them type into a pane. The tab stays live, read-only: type in it to take the pane back. To stop two editors from taking panes from each other, keep one Handlr window, or turn off <b>Follow Herdr Focus</b> in the one you aren't using.</dd>
     <dt>Terminal tabs open in another editor group</dt><dd>Herdr tabs open next to the Herdr tabs already open, else in the group they used last, else in the active group. To move them, drag a tab to the group you want. <code>herdr.terminalLocation</code> = <code>editorSplit</code> puts agents on the left and shells on the right.</dd>
-    <dt>Terminal tabs show a folder name after their name</dt><dd>The editor adds the terminal's folder to each tab, and it can't be turned off per terminal. Herdr Cockpit turns it off for the Cockpit window, and for any saved or untitled workspace you've switched spaces from (reload the window if it was already open). In a window with a single folder it leaves your repository's settings alone: to hide it everywhere, set <code>terminal.integrated.tabs.description</code> to <code>${task}</code> in your user settings.</dd>
-    <dt>Herdr Cockpit's tab is last in the sidebar (Positron, Kiro)</dt><dd>Editors don't let extensions choose their tab's position. Drag the <b>Herdr Cockpit</b> tab to where you want it; the editor remembers the order.</dd>
-    <dt>Can't find the Herdr Cockpit sidebar (Cursor and other editors)</dt><dd>Open it from the Command Palette: <b>Herdr Cockpit: Focus on Spaces &amp; Agents View</b>.
+    <dt>Terminal tabs show a folder name after their name</dt><dd>The editor adds the terminal's folder to each tab, and it can't be turned off per terminal. Herdr Handlr turns it off for the Handlr window, and for any saved or untitled workspace you've switched spaces from (reload the window if it was already open). In a window with a single folder it leaves your repository's settings alone: to hide it everywhere, set <code>terminal.integrated.tabs.description</code> to <code>${task}</code> in your user settings.</dd>
+    <dt>Herdr Handlr's tab is last in the sidebar (Positron, Kiro)</dt><dd>Editors don't let extensions choose their tab's position. Drag the <b>Herdr Handlr</b> tab to where you want it; the editor remembers the order.</dd>
+    <dt>Can't find the Herdr Handlr sidebar (Cursor and other editors)</dt><dd>Open it from the Command Palette: <b>Herdr Handlr: Focus on Spaces &amp; Agents View</b>.
       Cursor shows its activity bar as a row of icons across the top of the sidebar, and icons that don't fit sit behind the <b>⌄</b> arrow at the end of the row.
-      Once the sidebar is open, right-click the icon row to keep Herdr Cockpit visible, or drag it to the other side of the window.</dd>
-    <dt>"Working with agents?" appears in every new window</dt><dd>It asks in windows opened without a folder, unless a Cockpit window is already open. Click <b>Don't Ask Again</b>, or set <code>herdr.offerHubOnStartup</code> to <code>never</code> (or <code>allWindows</code> to be asked in every window).</dd>
-    <dt>The Welcome page doesn't close</dt><dd>Herdr Cockpit recognizes it by its English title ("Welcome", "Get Started"); with the editor in another language it stays open. Close it once, or set <code>workbench.startupEditor</code> to <code>none</code>.</dd>
+      Once the sidebar is open, right-click the icon row to keep Herdr Handlr visible, or drag it to the other side of the window.</dd>
+    <dt>"Working with agents?" appears in every new window</dt><dd>It asks in windows opened without a folder, unless a Handlr window is already open. Click <b>Don't Ask Again</b>, or set <code>herdr.offerHubOnStartup</code> to <code>never</code> (or <code>allWindows</code> to be asked in every window).</dd>
+    <dt>The Welcome page doesn't close</dt><dd>Herdr Handlr recognizes it by its English title ("Welcome", "Get Started"); with the editor in another language it stays open. Close it once, or set <code>workbench.startupEditor</code> to <code>none</code>.</dd>
     <dt>The sidebar says Herdr isn't running, installed or answering</dt><dd>See <a href="#offline">When Herdr isn't running</a>. If you use a named Herdr session or a custom socket, set <code>herdr.socketPath</code> (user settings).</dd>
-    <dt>Explorer says "Untitled (Workspace)"</dt><dd>A window becomes an untitled workspace when a space's folder is mounted next to the folder it already had. Use the Cockpit window instead (<b>Set Up Cockpit Window</b>), or save this one with <b>File → Save Workspace As…</b>.</dd>
+    <dt>Explorer says "Untitled (Workspace)"</dt><dd>A window becomes an untitled workspace when a space's folder is mounted next to the folder it already had. Use the Handlr window instead (<b>Set Up Handlr Window</b>), or save this one with <b>File → Save Workspace As…</b>.</dd>
     <dt>A terminal tab won't open</dt><dd>VS Code may not find the <code>herdr</code> binary when it was started from the Dock or an app launcher, which don't load your shell's PATH. Set <code>herdr.binaryPath</code> in your <b>user</b> settings (workspace values are ignored).</dd>
     <dt>Agents show up as shells running "zsh (kiro-cli-term)"</dt><dd>Kiro's shell integration wrapped Herdr's pane shells, which hides agents from
-      Herdr. It happens when the Herdr server was started without Kiro's terminal around it (older Herdr Cockpit versions' <b>Start Herdr</b> did this).
+      Herdr. It happens when the Herdr server was started without Kiro's terminal around it (older Herdr Handlr versions' <b>Start Herdr</b> did this).
       The agents are still running. Stop Herdr (<code>herdr server stop</code>) and click <b>Start Herdr</b> again: panes then start without the wrapper,
       and agents with a Herdr integration resume.</dd>
     <dt>No git line under a space</dt><dd>The folder isn't a git repository, or the window isn't trusted (<b>Manage Workspace Trust</b> in the Command Palette).</dd>
-    <dt>An agent is missing from Usage</dt><dd>Usage lists only Claude Code, Codex and Kiro, and only while one of their panes is open in Herdr.</dd>
+    <dt>An agent is missing from Usage</dt><dd>Usage lists Claude Code, Codex, Kiro and MiniMax Code, and only while one of their panes is open in Herdr. MiniMax Code needs <code>herdr.minimaxUsage</code> turned on.</dd>
     <dt>Claude Code shows no bars</dt><dd>Click <b>Show plan limits…</b>. Bars need a claude.ai Pro or Max plan and appear after Claude's next reply.</dd>
     <dt>Codex shows "as of …" instead of "live"</dt><dd>The live check couldn't reach Codex (not installed where VS Code looks, or logged out); the numbers come from its logs instead.</dd>
-    <dt>Something looks wrong</dt><dd>Right-click it → <b>Show Raw Herdr Record</b>, or <span class="codicon codicon-ellipsis"></span> → <b>Show Raw Session Snapshot</b>. The <b>Herdr Cockpit</b> output panel logs connections and follow-mode switches.</dd>
+    <dt>Something looks wrong</dt><dd>Right-click it → <b>Show Raw Herdr Record</b>, or <span class="codicon codicon-ellipsis"></span> → <b>Show Raw Session Snapshot</b>. The <b>Herdr Handlr</b> output panel logs connections and follow-mode switches.</dd>
   </dl>
   <p><button class="btn secondary" data-cmd="refresh"><span class="codicon codicon-refresh"></span> Refresh now</button></p>
 </section>

@@ -98,9 +98,9 @@ export class Screen {
   /** Find matches on screen (viewport rows), drawn highlighted; `current` is the one the find bar is on. */
   private marks: { y: number; from: number; to: number; current: boolean }[] = [];
 
-  constructor(cols: number, rows: number) {
+  constructor(cols: number, rows: number, prelude = PRELUDE) {
     this.term = new Terminal({ cols, rows, allowProposedApi: true, scrollback: 0 });
-    this.term.write(PRELUDE);
+    if (prelude) this.term.write(prelude);
   }
 
   /** Write a frame. Resolves with how many lines the view moved when it's the answer to a scroll. */

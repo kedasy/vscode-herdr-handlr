@@ -46,6 +46,7 @@ const AGENTS = {
   windsurf: 'windsurf',
   mistral: 'mistral-color',
   vibe: 'mistral-color',
+  mcode: 'minimax-color', // MiniMax Code CLI (herdr doesn't know it; the extension runs it)
 };
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -126,6 +127,10 @@ The logos are trademarks of their respective owners and are used only to identif
 ## Codicons (media/codicons)
 From [@vscode/codicons](https://github.com/microsoft/vscode-codicons), Copyright (c) Microsoft Corporation.
 Icons are licensed under CC BY 4.0 (media/codicons/LICENSE); code under MIT.
+
+## xterm.js headless (node_modules/@xterm/headless)
+From [@xterm/headless](https://github.com/xtermjs/xterm.js) 6.0.0, MIT License, Copyright (c) 2017-2019, The xterm.js authors; Copyright (c) 2014-2016, SourceLair Private Company; Copyright (c) 2012-2013, Christopher Jeffrey.
+Used by the built-in terminal (herdrStream.ts) to keep a copy of each pane's screen for selection.
 `,
 );
 console.log(`wrote media/agent-icons.js (${Object.keys(AGENTS).length} agents, ${Object.keys(svgs).length} logos)`);

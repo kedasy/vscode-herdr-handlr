@@ -1,8 +1,10 @@
-// Plan usage of the coding agents (Claude Code, Codex, Kiro), read from each tool's own local files.
-// Nothing leaves the machine and no credentials are read: only numeric usage fields are parsed.
-// No vscode imports (tested standalone against fixture directories).
+// Plan usage of the coding agents (Claude Code, Codex, Kiro, MiniMax Code), read from each tool's own
+// local files. Nothing leaves the machine and no credentials are read: only numeric usage fields are parsed.
+// The one exception is MiniMax Code, whose plan quota isn't stored locally: with herdr.minimaxUsage on,
+// Handlr reads the access token the CLI logged in with and asks MiniMax's own API for the numbers
+// (the same request the CLI makes). No token is stored or logged, and nothing else is sent.
 //
-// Sources (verified against Claude Code 2.1.289, codex 0.160, kiro-cli 2.27.1):
+// Sources (verified against Claude Code 2.1.289, codex 0.160, kiro-cli 2.27.1, mcode 0.7.9):
 //  - Codex (live): `codex app-server` speaks its JSON-RPC protocol on stdio; `account/rateLimits/read` returns
 //    the same numbers as Codex's /usage, authenticated by Codex itself (we never touch its login).
 //  - Codex (fallback): ~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl `token_count` lines carry `rate_limits`,
@@ -14,18 +16,24 @@
 //    {end_timestamp, metering_usage[] {value, unit: "credit"}}. The plan allowance isn't stored locally or
 //    exposed by `kiro-cli acp` (v2: `_kiro/account/getUsage` is "Method not found"; v3 starts Kiro's whole
 //    agent engine and creates sessions), so the user enters it (setting herdr.kiroMonthlyCredits).
+//  - MiniMax Code: the plan's remaining quota is only on MiniMax's servers. The CLI asks for it with the
+//    token in ~/.minimax/auth/prod/<region>/mcode-public/auth.json (GET .../coding_plan/remains), and shows
+//    it in /status. We do the same request, and read nothing but the token from that file.
 
 import { spawn } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as readline from 'readline';
 import { findTool } from './tools';
-import { LEGACY_NAME } from './hubFiles';
+import { LEGACY_NAMES } from './hubFiles';
 
 export interface UsageWindow {
   /** "5h", "7d", ... */
   label: string;
+  /** Share of the window used, as a percentage. Every agent is shown this way. */
   usedPercent: number;
+  /** The plan doesn't limit this window (MiniMax Code's "unlimited"). */
+  unlimited?: boolean;
   /** Epoch ms when the window resets. */
   resetsAt?: number;
   /** The snapshot is older than the reset: the window has started over. */
@@ -33,7 +41,7 @@ export interface UsageWindow {
 }
 
 export interface ProviderUsage {
-  /** Agent kind, as Herdr names it: "claude", "codex", "kiro". */
+  /** Agent kind, as Herdr names it: "claude", "codex", "kiro", "mcode". */
   id: string;
   name: string;
   plan?: string;
@@ -43,6 +51,8 @@ export interface ProviderUsage {
   asOf?: number;
   /** The numbers were just fetched from the provider (not read from a log). */
   live?: boolean;
+  /** Why the numbers are missing or old (the provider didn't answer the last time). */
+  error?: string;
   /**
    * Claude: tokens in the current 5-hour session (from local transcripts). `exact` when the window comes
    * from Claude's own reset time; otherwise estimated from the first message's hour.
@@ -55,9 +65,10 @@ export interface ProviderUsage {
 }
 
 /** Where our Claude Code status line saves its input (see claudeStatusLineScript). */
-export const claudeCaptureFile = (home: string) => path.join(home, '.herdr-cockpit', 'claude-usage.json');
-/** Where a status line installed before the rename (Herdr Hub) saves it: still read, so that setup keeps working. */
-export const legacyClaudeCaptureFile = (home: string) => path.join(home, `.${LEGACY_NAME}`, 'claude-usage.json');
+export const claudeCaptureFile = (home: string) => path.join(home, '.herdr-handlr', 'claude-usage.json');
+/** Where a status line installed before the renames (Herdr Hub, Herdr Cockpit) saves it: still read, so that setup keeps working. */
+export const legacyClaudeCaptureFiles = (home: string) =>
+  LEGACY_NAMES.map((n) => path.join(home, `.${n.join('-')}`, 'claude-usage.json'));
 
 const HOUR = 3600_000;
 const exists = (p: string) => fs.promises.access(p).then(() => true, () => false);
@@ -162,7 +173,7 @@ export function codexLiveUsage(bin: string, timeoutMs = 10_000): Promise<Provide
         }
       }
     });
-    send({ id: 1, method: 'initialize', params: { clientInfo: { name: 'herdr-cockpit', title: 'Herdr Cockpit', version: '1' } } });
+    send({ id: 1, method: 'initialize', params: { clientInfo: { name: 'herdr-handlr', title: 'Herdr Handlr', version: '1' } } });
   });
 }
 
@@ -214,7 +225,9 @@ export async function claudeUsage(home: string, now = Date.now()): Promise<Provi
   const usage: ProviderUsage = { id: 'claude', name: 'Claude Code', windows: [] };
 
   // Plan limits, if the opt-in status line has saved them (the newer of the current and pre-rename captures).
-  const captures = await Promise.all([claudeCaptureFile(home), legacyClaudeCaptureFile(home)].map(async (f) => ({ f, at: await mtime(f) })));
+  const captures = await Promise.all(
+    [claudeCaptureFile(home), ...legacyClaudeCaptureFiles(home)].map(async (f) => ({ f, at: await mtime(f) })),
+  );
   const capture = captures.filter((c) => c.at > 0).sort((a, b) => b.at - a.at)[0]?.f ?? claudeCaptureFile(home);
   try {
     const rl = JSON.parse(await fs.promises.readFile(capture, 'utf8'))?.rate_limits ?? {};
@@ -307,9 +320,197 @@ export async function kiroUsage(home: string, now = Date.now(), monthlyLimit = 0
   };
 }
 
+// ---------- MiniMax Code ----------
+
+/** Where the MiniMax Code CLI keeps its data (MINIMAX_DATA_DIR wins, like in the CLI). */
+export function minimaxDataDir(home: string, env: NodeJS.ProcessEnv = process.env): string {
+  return env.MINIMAX_DATA_DIR || env.MAVIS_DATA_DIR || path.join(home, '.minimax');
+}
+
+/** MiniMax serves the global account and the mainland one from different hosts. */
+const MINIMAX_HOSTS: Record<string, string> = { en: 'https://platform.minimax.io', cn: 'https://www.minimaxi.com' };
+
+/**
+ * The access tokens the CLI logged in with, one per region. Only the token is read from that file:
+ * the client id, the scopes and the refresh token are left alone.
+ */
+async function minimaxTokens(dataDir: string): Promise<{ region: string; token: string; expired: boolean }[]> {
+  const out: { region: string; token: string; expired: boolean }[] = [];
+  for (const region of ['en', 'cn']) {
+    const file = path.join(dataDir, 'auth', 'prod', region, 'mcode-public', 'auth.json');
+    try {
+      const records = JSON.parse(await fs.promises.readFile(file, 'utf8'))?.records ?? {};
+      for (const rec of Object.values(records) as any[]) {
+        if (typeof rec?.accessToken === 'string' && rec.accessToken)
+          out.push({ region, token: rec.accessToken, expired: typeof rec.expiresAtMs === 'number' && rec.expiresAtMs <= Date.now() });
+      }
+    } catch {
+      /* not logged in for this region */
+    }
+  }
+  return out;
+}
+
+/** A percentage between 0 and 100, or undefined. */
+const percent = (v: unknown): number | undefined => (typeof v === 'number' && v >= 0 && v <= 100 ? v : undefined);
+
+/**
+ * MiniMax's plan windows: how much of the 5-hour window and of the weekly one is left.
+ * The API returns `model_remains[]` with the remaining share and the moment each window ends.
+ */
+export function parseMiniMaxRemains(body: any, now: number): ProviderUsage | undefined {
+  const list = Array.isArray(body?.model_remains) ? body.model_remains : [];
+  const m = list.find((x: any) => x?.model_name === 'general') ?? list[0];
+  if (!m) return undefined;
+  const windows: UsageWindow[] = [];
+  const add = (label: string, status: unknown, pct: unknown, endTime: unknown, remainsTime: unknown, total: unknown, used: unknown) => {
+    // status 3 is MiniMax's "unlimited" (no plan limit on that window).
+    if (status === 3) {
+      windows.push({ label, usedPercent: 0, unlimited: true, ...(typeof endTime === 'number' ? { resetsAt: endTime } : {}) });
+      return;
+    }
+    // MiniMax reports what is left of the window; the sidebar shows what was used, like every other agent.
+    let remaining = percent(pct);
+    if (remaining === undefined && typeof total === 'number' && total > 0 && typeof used === 'number')
+      remaining = percent(100 - (used / total) * 100);
+    if (remaining === undefined) return;
+    const resetsAt = typeof endTime === 'number' ? endTime : typeof remainsTime === 'number' ? now + remainsTime : undefined;
+    windows.push({ label, usedPercent: 100 - remaining, ...(resetsAt !== undefined && { resetsAt }) });
+  };
+  // The window's own length names it, like Codex's ("5h", "7d").
+  const minutes = (from: unknown, to: unknown) =>
+    typeof from === 'number' && typeof to === 'number' && to > from ? Math.round((to - from) / 60_000) : undefined;
+  const interval = minutes(m.start_time, m.end_time) ?? 300;
+  const weekly = minutes(m.weekly_start_time, m.weekly_end_time) ?? 10_080;
+  add(windowLabel(interval), m.current_interval_status, m.current_interval_remaining_percent, m.end_time, m.remains_time, m.current_interval_total_count, m.current_interval_usage_count);
+  add(windowLabel(weekly), m.current_weekly_status, m.current_weekly_remaining_percent, m.weekly_end_time, m.weekly_remains_time, m.current_weekly_total_count, m.current_weekly_usage_count);
+  if (!windows.length) return undefined;
+  return { id: 'mcode', name: 'MiniMax', windows, asOf: now, live: true };
+}
+
+/**
+ * MiniMax Code's plan usage: the same request the CLI makes for its /status view, with the token the
+ * CLI logged in with. Undefined when MiniMax Code isn't installed, isn't logged in, or says no.
+ */
+export async function minimaxUsage(
+  home: string,
+  now = Date.now(),
+  fetchImpl: typeof fetch = fetch,
+): Promise<ProviderUsage | undefined> {
+  return (await minimaxPlanUsage(home, now, fetchImpl)).usage;
+}
+
+/**
+ * The same request, but it says what went wrong when there's no answer: the sidebar keeps the last
+ * numbers it got and shows the reason, instead of dropping MiniMax from the Usage list.
+ */
+export async function minimaxPlanUsage(
+  home: string,
+  now = Date.now(),
+  fetchImpl: typeof fetch = fetch,
+): Promise<{ usage?: ProviderUsage; error?: string }> {
+  const tokens = await minimaxTokens(minimaxDataDir(home));
+  if (!tokens.length) return { error: 'MiniMax Code is not logged in on this machine' };
+  let error = 'MiniMax did not answer';
+  for (const { region, token, expired } of tokens) {
+    const host = MINIMAX_HOSTS[region];
+    if (!host) continue;
+    // The CLI refreshes its token when it talks to MiniMax; an expired one only works again after that.
+    if (expired) {
+      error = "MiniMax's access token expired (the CLI refreshes it when you use MiniMax Code)";
+      continue;
+    }
+    try {
+      const res = await fetchImpl(`${host}/v1/api/openplatform/coding_plan/remains?business=Agent&device_platform=desktop`, {
+        headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
+      });
+      const status = typeof (res as any)?.status === 'number' ? (res as any).status : undefined;
+      if (status === 401 || status === 403) {
+        error = "MiniMax rejected the CLI's access token (it may have expired)";
+        continue; // wrong region or an expired token: try the next one
+      }
+      if (!res.ok) {
+        error = `MiniMax answered ${status ?? 'with an error'}`;
+        continue;
+      }
+      const usage = parseMiniMaxRemains(await res.json(), now);
+      if (usage) return { usage };
+      error = 'MiniMax reported no plan usage';
+    } catch (e) {
+      error = `MiniMax could not be reached (${e instanceof Error ? e.message : String(e)})`; // no network, or the API is down
+    }
+  }
+  return { error };
+}
+
+/**
+ * A provider's live numbers, kept between polls.
+ *
+ * The last good numbers stay when a refresh fails, so a provider doesn't vanish from the Usage list
+ * (MiniMax's access token can expire while you're away, and the CLI only refreshes it when you use
+ * it). A failed refresh is retried sooner than a successful one, and the numbers are marked stale
+ * so the sidebar says when they were read.
+ */
+export class LiveUsage {
+  private at = 0;
+  private data?: ProviderUsage;
+  private error?: string;
+
+  /**
+   * @param load Fetches the numbers. Throw to report a failure: the message becomes the reason.
+   * @param ttlMs How long good numbers stay fresh.
+   * @param retryMs How soon a failed refresh is tried again.
+   * @param keepStale Keep the last good numbers when a refresh fails (off when the provider has a
+   *   local fallback, like Codex's session logs).
+   */
+  constructor(
+    private readonly load: () => Promise<ProviderUsage | undefined>,
+    private readonly ttlMs = 5 * 60_000,
+    private readonly retryMs = 60_000,
+    private readonly keepStale = true,
+  ) {}
+
+  /** The numbers to show: the last good ones, stale when the last refresh failed. */
+  get current(): ProviderUsage | undefined {
+    return this.data;
+  }
+
+  /** Why the last refresh failed, if it did. */
+  get lastError(): string | undefined {
+    return this.error;
+  }
+
+  /** Fetches the numbers when they're due, and returns what to show. */
+  async refresh(force = false): Promise<ProviderUsage | undefined> {
+    // A failed refresh is retried sooner than a good one: the provider may just have been down.
+    if (!force && Date.now() - this.at < (this.error ? this.retryMs : this.ttlMs)) return this.data;
+    this.at = Date.now();
+    let next: ProviderUsage | undefined;
+    try {
+      next = await this.load();
+    } catch (e) {
+      this.error = e instanceof Error ? e.message : String(e);
+    }
+    if (next) {
+      this.data = next;
+      this.error = undefined;
+      return next;
+    }
+    this.error ??= 'the provider did not answer';
+    if (!this.keepStale) {
+      this.data = undefined;
+      return undefined;
+    }
+    if (this.data) this.data = { ...this.data, live: false };
+    return this.data;
+  }
+}
+
 export interface UsageOptions {
   /** Live Codex numbers (from codexLiveUsage, fetched less often by the caller); win over Codex's logs. */
   codexLive?: ProviderUsage;
+  /** Live MiniMax numbers (from minimaxUsage); only when the user turned the setting on. */
+  minimaxLive?: ProviderUsage;
   /** Only these agents (Herdr agent kinds, e.g. the ones running now); all when omitted. */
   only?: Set<string>;
   /** Kiro monthly credit allowance; 0 = unknown. */
@@ -321,6 +522,7 @@ export async function readUsage(home: string, now = Date.now(), opts: UsageOptio
   const want = (id: string) => !opts.only || opts.only.has(id);
   const all = await Promise.all(
     [
+      want('mcode') ? Promise.resolve(opts.minimaxLive) : undefined,
       want('claude') ? claudeUsage(home, now) : undefined,
       want('codex') ? (opts.codexLive ? Promise.resolve(opts.codexLive) : codexUsage(home, now)) : undefined,
       want('kiro') ? kiroUsage(home, now, opts.kiroMonthlyCredits) : undefined,
@@ -335,7 +537,7 @@ export async function readUsage(home: string, now = Date.now(), opts: UsageOptio
  */
 export function claudeStatusLineScript(captureFile: string): string {
   return `#!/bin/sh
-# Installed by Herdr Cockpit (VS Code). Claude Code shares plan usage (rate_limits) only with a status
+# Installed by Herdr Handlr (VS Code). Claude Code shares plan usage (rate_limits) only with a status
 # line command: this saves it for the Herdr sidebar and prints it. Remove "statusLine" from
 # ~/.claude/settings.json to turn it off.
 f="${captureFile}"

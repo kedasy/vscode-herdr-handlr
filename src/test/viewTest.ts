@@ -73,7 +73,7 @@ const acts: Record<string, PaneActivity> = {
   'w4:p1': { output: ['To be clear about how I operate', 'What would you like to do next?'], failed: false },
 };
 const vs = buildViewState({
-  model, showShells: true,
+  model, dismissedDone: new Set(), showShells: true,
   since: () => undefined, git: () => undefined, mounted: (sp) => sp.id === 'w6', attached: () => false,
   activity: (id) => acts[id],
   usage: ['claude', 'codex', 'kiro', 'gemini'].map((id) => ({ id, name: id, windows: [] })),
@@ -92,7 +92,7 @@ assert.strictEqual(sp('w6').mounted, true);
 assert.strictEqual(sp('w8').agents.length, 0);
 assert.deepStrictEqual(vs.attention, []);
 assert.deepStrictEqual(vs.usage.map((u) => u.id), ['claude', 'kiro'], 'usage only for agents running in Herdr (fixture: claude, kiro)');
-const hidden = buildViewState({ model, showShells: false, since: () => undefined, git: () => undefined, mounted: () => false, attached: () => false, activity: () => undefined, usage: [], connection: { kind: 'connected', expectedProtocol: 22 } });
+const hidden = buildViewState({ model, dismissedDone: new Set(), showShells: false, since: () => undefined, git: () => undefined, mounted: () => false, attached: () => false, activity: () => undefined, usage: [], connection: { kind: 'connected', expectedProtocol: 22 } });
 assert.ok(hidden.spaces.every((x) => x.shells.length === 0));
 console.log('✓ view state from real snapshot');
 

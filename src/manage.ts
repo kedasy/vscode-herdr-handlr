@@ -3,7 +3,18 @@
 import * as vscode from 'vscode';
 import * as os from 'os';
 import * as path from 'path';
-import { AGENT_KINDS, AGENT_NAME, agentName, agentTitle, HerdrActions } from './herdrActions';
+import { execFile } from 'child_process';
+import {
+  AGENT_NAME,
+  ALL_AGENT_KINDS,
+  COMMAND_INSTALL,
+  agentName,
+  agentTitle,
+  commandPath,
+  isCommandAgent,
+  HerdrActions,
+} from './herdrActions';
+import { toolDirs } from './tools';
 import type { Pane, Space } from './model';
 import { paneName } from './viewState';
 
@@ -12,10 +23,13 @@ export interface What {
   kind?: string;
   /** Herdr tab label; empty = Herdr numbers the tab ("Tab 7"). */
   label?: string;
+  /** The binary of a command agent (one Herdr doesn't know), when it was resolved. */
+  command?: string;
 }
 
 export interface ManageDeps {
   actions: HerdrActions;
+  core?: boolean;
   /** Re-reads the snapshot until the pane shows up (it normally does right away). */
   findPane(paneId: string): Promise<{ space: Space; pane: Pane } | undefined>;
   /** Opens the pane in a terminal tab (switching to its space first, like clicking its row). */
@@ -40,7 +54,7 @@ const err = (e: unknown) => (e instanceof Error ? e.message : String(e));
 /** "Shell", "Shell with a name…", then agents with their logos. Undefined if cancelled. */
 export async function pickWhat(deps: ManageDeps, title: string): Promise<What | undefined> {
   type Item = vscode.QuickPickItem & { what?: What; more?: boolean; named?: boolean };
-  const favorites = deps.agents().filter((k) => k in AGENT_KINDS);
+  const favorites = deps.agents().filter((k) => k in ALL_AGENT_KINDS);
   const agentItem = (kind: string): Item => ({ label: agentTitle(kind), description: kind, iconPath: deps.agentIcon(kind) ?? new vscode.ThemeIcon('hubot'), what: { kind } });
   const items: Item[] = [
     { label: 'Shell', iconPath: new vscode.ThemeIcon('terminal'), what: {} },
@@ -62,20 +76,87 @@ export async function pickWhat(deps: ManageDeps, title: string): Promise<What | 
   return pick.what;
 }
 
-/** Any agent Herdr can start, except `skip`. Undefined if cancelled. */
+/** Any agent the extension can start, except `skip`. Undefined if cancelled. */
 export async function pickAgent(deps: ManageDeps, title: string, skip: string[] = []): Promise<string | undefined> {
-  const items = Object.keys(AGENT_KINDS)
+  const items = Object.keys(ALL_AGENT_KINDS)
     .filter((k) => !skip.includes(k))
     .map((agent) => ({ label: agentTitle(agent), description: agent, iconPath: deps.agentIcon(agent) ?? new vscode.ThemeIcon('hubot'), agent }));
   return (await vscode.window.showQuickPick(items, { title, placeHolder: 'Agent to start' }))?.agent;
 }
 
 /**
+ * The binary of a command agent (one Herdr doesn't know, so the extension runs it itself), or
+ * undefined when it isn't installed: the user is told how to install it and can do it right away.
+ */
+export async function ensureCommandAgent(deps: ManageDeps, kind: string): Promise<string | undefined> {
+  const bin = commandPath(kind);
+  if (bin) return bin;
+  const title = agentTitle(kind);
+  const install = COMMAND_INSTALL[kind];
+  // The installer is a shell script: no bash on Windows, so only offer it where it can run.
+  const canInstall = !!install && process.platform !== 'win32';
+  const pick = await vscode.window.showErrorMessage(
+    `${title} isn't installed on this machine (the ${kind} command wasn't found).`,
+    ...(install ? ['Copy the install command'] : []),
+    ...(canInstall ? ['Install it now'] : []),
+  );
+  if (pick === 'Copy the install command' && install) {
+    await vscode.env.clipboard.writeText(install);
+    return undefined;
+  }
+  if (pick === 'Install it now' && install) {
+    const ok = await installCommandAgent(kind, install);
+    return ok ? commandPath(kind) : undefined;
+  }
+  return undefined;
+}
+
+/** Runs the agent's own installer (the user asked for it). */
+async function installCommandAgent(kind: string, script: string): Promise<boolean> {
+  const title = `Installing ${agentTitle(kind)}…`;
+  const result = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title, cancellable: false }, () =>
+    new Promise<{ ok: boolean; error?: string }>((resolve) => {
+      // The install folders are on PATH too: the installer needs npm and node.
+      const env = { ...process.env, PATH: [process.env.PATH ?? '', ...toolDirs()].filter(Boolean).join(path.delimiter) };
+      execFile('/bin/bash', ['-c', script], { env, timeout: 10 * 60_000 }, (err, _out, stderr) =>
+        resolve(err ? { ok: false, error: (stderr || err.message).trim().split('\n').slice(-3).join(' ').trim() } : { ok: true }),
+      );
+    }),
+  );
+  if (!result.ok) {
+    vscode.window.showErrorMessage(`Herdr: couldn't install ${agentTitle(kind)}${result.error ? `: ${result.error}` : '.'}`);
+    return false;
+  }
+  vscode.window.showInformationMessage(`${agentTitle(kind)} installed.`);
+  return true;
+}
+
+/**
  * Start an agent in a fresh pane, in the background: the tab is already open, so you watch it
  * launch. Herdr waits until the agent is ready for input.
  */
-export function startAgent(deps: ManageDeps, paneId: string, kind: string, where: string) {
+export function startAgent(deps: ManageDeps, paneId: string, kind: string, where: string, command?: string) {
   const name = agentTitle(kind);
+  if (isCommandAgent(kind)) {
+    // Herdr has no agent kind for it (no MiniMax Code in herdr 0.9.5): run the command in the pane.
+    const bin = command ?? commandPath(kind);
+    if (!bin) {
+      vscode.window.showErrorMessage(`Herdr: ${name} isn't installed on this machine.`);
+      return;
+    }
+    void vscode.window.withProgress(
+      { location: vscode.ProgressLocation.Notification, title: `Starting ${name} in ${where}…` },
+      async () => {
+        try {
+          await deps.actions.runCommand(paneId, bin);
+        } catch (e) {
+          deps.log(`run ${kind} in ${paneId}: ${err(e)}`);
+          vscode.window.showErrorMessage(`Herdr: couldn't start ${name}: ${err(e)}`);
+        }
+      },
+    );
+    return;
+  }
   void vscode.window.withProgress(
     { location: vscode.ProgressLocation.Notification, title: `Starting ${name} in ${where}…` },
     async () => {
@@ -97,17 +178,25 @@ async function openCreated(deps: ManageDeps, paneId: string, what: What, where: 
     return;
   }
   await deps.attach(hit.space, hit.pane, what.kind);
-  if (what.kind) startAgent(deps, hit.pane.id, what.kind, where);
+  if (what.kind && !deps.core) startAgent(deps, hit.pane.id, what.kind, where, what.command);
 }
 
 export async function newTab(deps: ManageDeps, space: Space, what?: What) {
   if (!(await deps.ensureConnected())) return;
   what ??= await pickWhat(deps, `New tab in ${space.label}`);
   if (!what) return;
+  // An agent Herdr doesn't know runs as a command in the pane: check it is installed before we
+  // create the tab, so a missing CLI doesn't leave an empty tab behind.
+  if (what.kind && isCommandAgent(what.kind)) {
+    const command = await ensureCommandAgent(deps, what.kind);
+    if (!command) return;
+    what = { ...what, command };
+  }
   try {
     const { pane } = await deps.actions.createTab({
       workspace_id: space.id,
       cwd: space.cwd,
+      ...(deps.core && what.kind && { kind: what.kind }),
       label: what.label ?? (what.kind ? agentTitle(what.kind) : undefined),
     });
     await openCreated(deps, pane.pane_id, what, space.label);
@@ -121,7 +210,7 @@ export async function newSpace(deps: ManageDeps) {
   if (!(await deps.ensureConnected())) return;
   const title = 'New space';
   type Item = vscode.QuickPickItem & { folder?: boolean; from?: Space };
-  const repos = deps.spaces().filter((s) => s.cwd && deps.branchOf(s.cwd));
+  const repos = deps.core ? [] : deps.spaces().filter((s) => s.cwd && deps.branchOf(s.cwd));
   const items: Item[] = [
     { label: 'Choose a folder…', iconPath: new vscode.ThemeIcon('folder-opened'), detail: 'The space opens in that folder', folder: true },
     ...(repos.length ? [{ label: 'New git worktree of', kind: vscode.QuickPickItemKind.Separator } as Item] : []),
@@ -136,7 +225,7 @@ export async function newSpace(deps: ManageDeps) {
   const where = await vscode.window.showQuickPick(items, { title, placeHolder: 'Where should the new space live?' });
   if (!where) return;
 
-  let create: () => Promise<{ pane: { pane_id: string } }>;
+  let create: (what: What) => Promise<{ pane: { pane_id: string } }>;
   let label: string;
   if (where.folder) {
     const near = deps.spaces().find((s) => s.cwd)?.cwd;
@@ -153,7 +242,7 @@ export async function newSpace(deps: ManageDeps) {
     const name = await vscode.window.showInputBox({ title, prompt: 'Space name', value: path.basename(dir.fsPath), validateInput: (v) => (v.trim() ? undefined : 'Enter a name') });
     if (!name?.trim()) return;
     label = name.trim();
-    create = () => deps.actions.createSpace({ cwd: dir.fsPath, label });
+    create = (what) => deps.actions.createSpace({ cwd: dir.fsPath, label, ...(deps.core && what.kind && { kind: what.kind }) });
   } else {
     const from = where.from!;
     const branch = await vscode.window.showInputBox({
@@ -169,17 +258,25 @@ export async function newSpace(deps: ManageDeps) {
 
   const what = await pickWhat(deps, `Start in "${label}"`);
   if (!what) return;
+  // An agent Herdr doesn't know runs as a command in the pane: check it is installed before we
+  // create the space, so a missing CLI doesn't leave an empty tab behind.
+  let start = what;
+  if (what.kind && isCommandAgent(what.kind)) {
+    const command = await ensureCommandAgent(deps, what.kind);
+    if (!command) return;
+    start = { ...what, command };
+  }
   try {
     const { pane } = await vscode.window.withProgress(
       { location: vscode.ProgressLocation.Notification, title: `Creating space "${label}"…` },
-      create,
+      () => create(start),
     );
-    if (what.label || what.kind) {
+    if (start.label || start.kind) {
       // Name the first tab after what runs in it, like a new tab.
       const hit = await deps.findPane(pane.pane_id);
-      if (hit) await deps.actions.renameTab(hit.pane.tabId, what.label ?? agentTitle(what.kind!)).catch(() => undefined);
+      if (hit) await deps.actions.renameTab(hit.pane.tabId, start.label ?? agentTitle(start.kind!)).catch(() => undefined);
     }
-    await openCreated(deps, pane.pane_id, what, label);
+    await openCreated(deps, pane.pane_id, start, label);
   } catch (e) {
     vscode.window.showErrorMessage(`Herdr: couldn't create the space: ${err(e)}`);
   }
@@ -189,6 +286,7 @@ export async function newSpace(deps: ManageDeps) {
 export async function rename(deps: ManageDeps, target: { space: Space; pane?: Pane }) {
   const { space, pane } = target;
   if (!pane) {
+    if (deps.core) return void vscode.window.showInformationMessage('Core groups terminals by folder. Select a terminal to rename it.');
     const label = await vscode.window.showInputBox({ title: 'Rename space', value: space.label, validateInput: (v) => (v.trim() ? undefined : 'Enter a name') });
     if (!label?.trim()) return;
     await deps.actions.renameSpace(space.id, label.trim()).catch((e) => vscode.window.showErrorMessage(`Herdr: ${err(e)}`));
@@ -196,17 +294,18 @@ export async function rename(deps: ManageDeps, target: { space: Space; pane?: Pa
   }
   const tab = space.tabs.find((t) => t.id === pane.tabId);
   const current = paneName(tab, pane);
+  const namedAgent = pane.isAgent && !deps.core;
   const value = await vscode.window.showInputBox({
     title: `Rename ${current}`,
     // Herdr agent names are identifiers (they're also CLI targets).
-    value: pane.isAgent ? (pane.raw.agent?.name ?? pane.agentKind ?? '') : current,
-    prompt: pane.isAgent ? 'Agent name: lowercase letters, digits, - or _ (e.g. reviewer)' : 'Shell name (leave empty to use the tab name)',
-    validateInput: (v) => (pane.isAgent && v.trim() && !AGENT_NAME.test(v.trim()) ? 'Use lowercase letters, digits, - or _, starting with a letter' : undefined),
+    value: namedAgent ? (pane.raw.agent?.name ?? pane.agentKind ?? '') : current,
+    prompt: namedAgent ? 'Agent name: lowercase letters, digits, - or _ (e.g. reviewer)' : 'Terminal label (leave empty to use the default)',
+    validateInput: (v) => (namedAgent && v.trim() && !AGENT_NAME.test(v.trim()) ? 'Use lowercase letters, digits, - or _, starting with a letter' : undefined),
   });
   if (value === undefined) return;
   const name = value.trim() || null;
   try {
-    if (pane.isAgent) await deps.actions.renameAgent(pane.id, name);
+    if (namedAgent) await deps.actions.renameAgent(pane.id, name);
     else await deps.actions.renamePane(pane.id, name);
     // The VS Code tab carries the same name.
     const updated = await deps.findPane(pane.id);
@@ -220,6 +319,7 @@ export async function rename(deps: ManageDeps, target: { space: Space; pane?: Pa
 export async function closeInHerdr(deps: ManageDeps, target: { space: Space; pane?: Pane }) {
   const { space, pane } = target;
   if (!pane) {
+    if (deps.core) return void vscode.window.showInformationMessage('Core groups terminals by folder. Select a terminal to close it.');
     const panes = space.tabs.flatMap((t) => t.panes);
     const agents = panes.filter((p) => p.isAgent).length;
     const what = [agents && `${agents} agent${agents > 1 ? 's' : ''}`, panes.length - agents && `${panes.length - agents} shell${panes.length - agents > 1 ? 's' : ''}`]

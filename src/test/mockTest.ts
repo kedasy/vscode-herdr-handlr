@@ -5,9 +5,10 @@ import * as path from 'path';
 import * as fs from 'fs';
 import * as assert from 'assert';
 import { HerdrClient, HerdrError, DEFAULT_SUBSCRIPTIONS, subscriptionsFor } from '../herdrClient';
+import { HerdrCore } from '../herdrCore';
 import { normalize } from '../model';
 import { ActivityWatcher } from '../activity';
-import { HerdrActions, agentName, agentSlug, agentTitle } from '../herdrActions';
+import { HerdrActions, agentName, agentSlug, agentTitle, commandPath, isCommandAgent } from '../herdrActions';
 
 import type { AgentInfo, PaneInfo, SessionSnapshotResult, TabInfo, WorkspaceInfo } from '../herdrTypes';
 
@@ -51,6 +52,11 @@ let reads = 0;
 let busyStarts = 2;
 /** Requests the mock received for the create/rename/close methods, in order. */
 const calls: { method: string; params: any }[] = [];
+const terminalReadParams: any[] = [];
+/** Pane input the extension sent (running a command in a pane). */
+const inputCalls: { method: string; params: any }[] = [];
+/** Terminals herdr-core was asked to run. */
+const coreRuns: { method: string; params: any }[] = [];
 let subscriber: net.Socket | undefined;
 const server = net.createServer((c) => {
   c.setEncoding('utf8');
@@ -62,6 +68,24 @@ const server = net.createServer((c) => {
       const req = JSON.parse(buf.slice(0, nl)); buf = buf.slice(nl + 1);
       const reply = (o: any) => c.write(JSON.stringify({ id: req.id, ...o }) + '\n');
       switch (req.method) {
+        case 'hello':
+          assert.strictEqual(req.jsonrpc, '2.0');
+          reply({ jsonrpc: '2.0', result: { generation: 1, version: '0.1.21' } });
+          break;
+        case 'terminal.list': {
+          assert.strictEqual(req.jsonrpc, '2.0');
+          const t = { address: 't1', argv: ['/bin/zsh'], cwd: '/repo/api', labels: {}, state: 'live' };
+          reply({ jsonrpc: '2.0', result: { terminals: [
+            t,
+            { ...t, address: 't2', argv: ['codex'], status: { state: 'error', msg: 'Retry needed' } },
+            { ...t, address: 't3', argv: ['codex'], status: { state: 'idle' }, turn: 2 },
+            // MiniMax Code: no status from Core, so the agent kind comes from the program it runs.
+            { ...t, address: 't5', argv: ['/Users/me/.minimax-code/bin/mcode'] },
+            { ...t, address: 't4', state: 'finished' },
+            { ...t, address: 'remote/t1' },
+          ] } });
+          break;
+        }
         case 'session.snapshot':
           // split the response across two writes to test line buffering
           { const s = JSON.stringify({ id: req.id, result: snapshot }) + '\n'; c.write(s.slice(0, 7)); setTimeout(() => c.write(s.slice(7)), 5); }
@@ -83,6 +107,22 @@ const server = net.createServer((c) => {
             pane_id: req.params.pane_id, workspace_id: 'w1', tab_id: 'w1:t1', source: req.params.source, format: 'text',
             revision: 0, truncated: false, text: `GET / 200\nGET /x 500 Internal Server Error\n${reads++}`,
           } } });
+          break;
+        case 'terminal.read':
+          terminalReadParams.push(req.params);
+          reply({ result: { text: 'current screen', complete: true, how: 'screen', why: null } });
+          break;
+        case 'terminal.run': {
+          coreRuns.push(req);
+          reply({ result: {
+            address: 't9', argv: req.params.argv ?? ['/bin/zsh'], cwd: req.params.cwd,
+            labels: req.params.labels ?? {}, state: 'live',
+          } });
+          break;
+        }
+        case 'pane.send_input':
+          inputCalls.push(req);
+          reply({ result: { type: 'ok' } });
           break;
         case 'workspace.create':
           calls.push(req);
@@ -143,6 +183,22 @@ const server = net.createServer((c) => {
 async function main() {
   await new Promise<void>((r) => server.listen(sock, r));
   const client = new HerdrClient(() => sock);
+
+  const core = new HerdrCore(() => sock);
+  const coreModel = normalize(await core.request('session.snapshot'));
+  assert.deepStrictEqual(coreModel.spaces.map((s) => s.id), ['/repo/api']);
+  const [coreSpace] = coreModel.spaces;
+  assert.deepStrictEqual(coreSpace.tabs.map((t) => t.id), ['t1', 't2', 't3', 't5']);
+  assert.deepStrictEqual(coreSpace.agents.map((a) => [a.agentKind, a.status, a.tokens.summary]), [
+    ['codex', 'blocked', 'Retry needed'],
+    ['codex', 'done', undefined],
+    ['mcode', 'unknown', undefined],
+  ]);
+  await core.request('pane.read', { pane_id: 't3', source: 'detection', lines: 60 });
+  assert.deepStrictEqual(terminalReadParams.pop(), { terminal: 't3', lines: 0 }, 'Core activity previews read the current screen without stitching history');
+  await core.request('pane.read', { pane_id: 't3', lines: 65_535 });
+  assert.deepStrictEqual(terminalReadParams.pop(), { terminal: 't3', lines: 65_535 }, 'explicit history reads retain their requested depth');
+  console.log('✓ Core snapshots group live local terminals by working directory');
 
   // 1. snapshot + normalize (synthetic, schema-typed)
   const m = normalize(await client.request<SessionSnapshotResult>('session.snapshot'));
@@ -276,9 +332,29 @@ async function main() {
     'creates never steal Herdr focus',
   );
   assert.deepStrictEqual([agentTitle('kiro'), agentTitle('agy'), agentTitle('newagent')], ['Kiro', 'Antigravity', 'Newagent']);
+  assert.deepStrictEqual([agentTitle('mcode'), isCommandAgent('mcode'), isCommandAgent('claude')], ['MiniMax', true, false]);
+  // MiniMax Code: Herdr doesn't know it, so the extension runs the command itself.
+  const fakeHome = fs.mkdtempSync(path.join(os.tmpdir(), 'mcode-home-'));
+  fs.mkdirSync(path.join(fakeHome, '.minimax-code', 'bin'), { recursive: true });
+  fs.writeFileSync(path.join(fakeHome, '.minimax-code', 'bin', 'mcode'), '#!/bin/sh\n');
+  assert.strictEqual(commandPath('mcode', fakeHome), path.join(fakeHome, '.minimax-code', 'bin', 'mcode'));
+  assert.strictEqual(commandPath('mcode', path.join(fakeHome, 'empty')), undefined, 'a missing CLI is reported as missing');
+  fs.rmSync(fakeHome, { recursive: true, force: true });
   assert.deepStrictEqual([agentName('claude', []), agentName('claude', ['claude', 'claude-2']), agentName('Mastra Code', [])], ['claude', 'claude-3', 'mastra-code']);
   assert.deepStrictEqual(['Reviewer Bot', '  2nd try!', 'ok_name-1', '???', 'É'].map(agentSlug), ['reviewer-bot', 'nd-try', 'ok_name-1', undefined, undefined]);
   console.log('✓ create space/tab/worktree, start agent, rename, close');
+
+  // 3d. an agent Herdr doesn't know (MiniMax Code): the extension runs the command in the pane
+  await actions.runCommand('w1:p7', '/opt/homebrew/bin/mcode');
+  assert.deepStrictEqual(inputCalls.map((c) => [c.method, c.params]), [
+    ['pane.send_input', { pane_id: 'w1:p7', text: '/opt/homebrew/bin/mcode', keys: ['enter'] }],
+  ]);
+  console.log('✓ a command agent runs in the pane');
+
+  // 3e. herdr-core starts the agent as the terminal's program
+  await core.request('tab.create', { cwd: '/repo/api', kind: 'mcode', label: 'MiniMax' });
+  assert.ok(String(coreRuns.pop()!.params.argv[0]).endsWith('mcode'), 'core runs the mcode command (its path when it is installed)');
+  console.log('✓ core runs a command agent');
 
   // 4. subscription: ack is swallowed, events delivered, close reported
   const events: any[] = [];

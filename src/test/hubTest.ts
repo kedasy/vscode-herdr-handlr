@@ -8,7 +8,7 @@ import {
   editorCli,
   ensureHubWorkspace,
   hubWorkspaceFile,
-  legacyHubWorkspaceFile,
+  legacyHubWorkspaceFiles,
   LINK_VERSION,
   isInsideRoots,
   parseLink,
@@ -44,7 +44,7 @@ rejects('/file', 'path=/a.ts&line=-1', /invalid line/);
 rejects('/file', `path=${encodeURIComponent('//host/share/x')}`, /local/);
 rejects('/file', `path=${encodeURIComponent('\\\\host\\share\\x')}`, /local/);
 rejects('/run', 'cmd=ls', /unknown link "run"/);
-rejects('/open', `v=${LINK_VERSION + 1}`, /newer Herdr Cockpit/);
+rejects('/open', `v=${LINK_VERSION + 1}`, /newer Herdr Handlr/);
 assert.strictEqual(parseLink('/file', `path=${encodeURIComponent('/repo/../etc/x')}`).kind === 'file' && (parseLink('/file', `path=${encodeURIComponent('/repo/../etc/x')}`) as any).path, '/etc/x', 'normalized');
 console.log('✓ links parsed and validated (ids, session, absolute file paths, unknown actions, newer versions)');
 
@@ -71,8 +71,12 @@ assert.deepStrictEqual(JSON.parse(fs.readFileSync(ws, 'utf8')).settings, { 'herd
 fs.writeFileSync(ws, '{"folders":[],"settings":{"mine":1}}');
 ensureHubWorkspace({ 'herdr.hubWindow': true }, home);
 assert.strictEqual(JSON.parse(fs.readFileSync(ws, 'utf8')).settings.mine, 1, 'never overwrites an existing hub workspace');
-assert.strictEqual(hubWorkspaceFile('/h'), '/h/.herdr-cockpit/herdr-cockpit.code-workspace');
-assert.strictEqual(legacyHubWorkspaceFile('/h'), '/h/.herdr-hub/herdr-hub.code-workspace', 'the pre-rename hub workspace');
+assert.strictEqual(hubWorkspaceFile('/h'), '/h/.herdr-handlr/herdr-handlr.code-workspace');
+assert.deepStrictEqual(
+  legacyHubWorkspaceFiles('/h'),
+  ['/h/.herdr-hub/herdr-hub.code-workspace', '/h/.herdr-cockpit/herdr-cockpit.code-workspace'],
+  'the pre-rename hub workspaces',
+);
 console.log('✓ hub workspace created once, never overwritten; pre-rename path kept');
 
 // ---------- editor records + CLI lookup ----------
@@ -90,7 +94,7 @@ assert.strictEqual(editorCli(path.join(linux, 'resources', 'app'), 'code'), path
 assert.strictEqual(editorCli(path.join(home, 'nowhere'), 'code'), undefined);
 assert.strictEqual(editorCli(mac, '../../evil'), path.join(mac, 'bin', 'code'), 'odd names ignored');
 
-const rec = { name: 'Cursor', scheme: 'cursor', cli: '/x/cursor', extensionId: 'sriharirao.herdr-cockpit', extensionVersion: '1.0.0', linkVersion: 1, platform: 'darwin', updated: 1 };
+const rec = { name: 'Cursor', scheme: 'cursor', cli: '/x/cursor', extensionId: 'kedasy.herdr-handlr', extensionVersion: '1.0.0', linkVersion: 1, platform: 'darwin', updated: 1 };
 writeEditorRecord(rec, home);
 writeEditorRecord({ ...rec, scheme: '../evil' }, home);
 assert.deepStrictEqual(readEditorRecords(home), [rec], 'one valid record; a bad scheme is never written');
@@ -99,7 +103,7 @@ console.log('✓ editor command line found (macOS and Linux layouts), editor rec
 // ---------- hub status ----------
 const st = { editor: 'Cursor', scheme: 'cursor', pid: 111, connected: true, state: 'connected', tabs: 2, agents: { working: 1, blocked: 0, done: 0, idle: 1 }, extensionVersion: '1', updated: 1 };
 writeHubStatus(st, home);
-const stFile = path.join(home, '.herdr-cockpit', 'status', 'cursor.json');
+const stFile = path.join(home, '.herdr-handlr', 'status', 'cursor.json');
 removeHubStatus('cursor', 222, home);
 assert.ok(fs.existsSync(stFile), "another window's status is kept");
 removeHubStatus('cursor', 111, home);
@@ -144,17 +148,17 @@ removeClaim(sock, 'w1:p1', 100, home);
 assert.ok(readClaim(sock, 'w1:p1', home), "another window's claim is kept");
 removeClaim(sock, 'w1:p1', 200, home);
 assert.strictEqual(readClaim(sock, 'w1:p1', home), undefined, 'its own window removes it');
-fs.mkdirSync(path.join(home, '.herdr-cockpit', 'claims'), { recursive: true });
+fs.mkdirSync(path.join(home, '.herdr-handlr', 'claims'), { recursive: true });
 writeClaim(sock, 'w1:p2', { editor: 'Kiro', scheme: 'kiro', pid: 200, at: 1 }, home);
-const [cf] = fs.readdirSync(path.join(home, '.herdr-cockpit', 'claims'));
+const [cf] = fs.readdirSync(path.join(home, '.herdr-handlr', 'claims'));
 assert.match(cf, /^[0-9a-f]{24}\.json$/, 'file named by a hash: no pane id or socket path in it');
-fs.writeFileSync(path.join(home, '.herdr-cockpit', 'claims', cf), '{"editor":1}');
+fs.writeFileSync(path.join(home, '.herdr-handlr', 'claims', cf), '{"editor":1}');
 assert.strictEqual(readClaim(sock, 'w1:p2', home), undefined, 'malformed claims are ignored');
 writeClaim(sock, 'w1:p3', { editor: 'Kiro', scheme: 'kiro', pid: 201, at: 1 }, home);
 writeClaim(sock, 'w1:p4', { editor: 'Cursor', scheme: 'cursor', pid: 202, at: 1 }, home);
 pruneClaims(home, (pid) => pid === 202);
 assert.deepStrictEqual([readClaim(sock, 'w1:p3', home), readClaim(sock, 'w1:p4', home)?.editor], [undefined, 'Cursor'], "gone windows' (and malformed) claims pruned");
-assert.strictEqual(fs.readdirSync(path.join(home, '.herdr-cockpit', 'claims')).length, 1);
+assert.strictEqual(fs.readdirSync(path.join(home, '.herdr-handlr', 'claims')).length, 1);
 console.log('✓ pane claims: per session, who took it (newer than us, alive, not us), removed only by their owner');
 
 // ---------- tools ----------

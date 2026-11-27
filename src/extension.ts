@@ -2,32 +2,37 @@ import * as vscode from 'vscode';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { HerdrClient, resolveSocketPath, Subscription, subscriptionsFor } from './herdrClient';
+import { HerdrClient, HerdrConnection, resolveSocketPath, Subscription, subscriptionsFor } from './herdrClient';
+import { CORE_PROTOCOL, HerdrCore, resolveCoreSocket } from './herdrCore';
 import { AgentStatus, attachOrder, Model, normalize, Pane, Space } from './model';
-import type { PaneProcessInfoResult, SessionSnapshotResult } from './herdrTypes';
+import type { PaneProcessInfoResult, PaneReadResponse, SessionSnapshotResult } from './herdrTypes';
 import { HerdrPanel, PanelAction } from './panel';
 import { ActivityTarget, ActivityWatcher, describeProcess, isShellProcess, leaderProcess } from './activity';
 import { buildViewState, paneName, ViewConnection } from './viewState';
 import { agentLogo } from './agentLogos';
 import { gitInfo } from './gitInfo';
-import { isMounted, mountSpace, unmountSpace } from './folders';
+import { isMounted, mountSpace, PREFIX, unmountSpace } from './folders';
+import { registerTasks } from './tasks';
 import { AttachTerminals, TerminalLocationSetting } from './terminals';
 import { TabAction } from './builtinTerminal';
 import { findFileRefs } from './termLinks';
 import { backoffDelay, binaryFound, diagnose, Diagnosis, DownReason, herdrEnv, resolveBinary, serverStatus, sessionOfSocket, startServer } from './connection';
-import { claimant, editorCli, ensureHubWorkspace, hubDir, hubOpen, hubWorkspaceFile, HubStatus, isInsideRoots, legacyHubWorkspaceFile, OfferHubSetting, pruneClaims, readClaim, removeClaim, writeClaim, shouldOfferHub, LINK_VERSION, LinkRequest, parseLink, removeHubStatus, takePendingLink, writeEditorRecord, writeHubStatus, writePendingLink } from './hubFiles';
+import { claimant, editorCli, ensureHubWorkspace, hubDir, hubOpen, hubWorkspaceFile, HubStatus, isInsideRoots, legacyHubWorkspaceFiles, OfferHubSetting, pruneClaims, readClaim, removeClaim, writeClaim, shouldOfferHub, LINK_VERSION, LinkRequest, parseLink, removeHubStatus, takePendingLink, writeEditorRecord, writeHubStatus, writePendingLink } from './hubFiles';
 import { HERDR_PROTOCOL } from './herdrTypes';
 import { reviewChanges } from './review';
+import { listWorktrees, worktreeIn, type TargetScope } from './worktrees';
 import { showHelp } from './help';
 import { agentSlug, HerdrActions } from './herdrActions';
 import { closeInHerdr, ManageDeps, newSpace, newTab, rename } from './manage';
 import { registerProfiles, SHELL_PROFILE_TITLE } from './profiles';
-import { codexBinary, codexLiveUsage, ProviderUsage, readUsage } from './usage';
+import { codexBinary, codexLiveUsage, LiveUsage, minimaxPlanUsage, ProviderUsage, readUsage } from './usage';
 import { setUpClaudeUsage } from './usageSetup';
 
+const TASK_SPACE_KEY = 'herdr.tasksSpacePath';
 const MANAGED_KEY = 'herdr.managedWindow';
+const DISMISSED_DONE_KEY = 'herdr.dismissedDone';
 const REVEALED_KEY = 'herdr.hubViewRevealed';
-/** The user chose to switch spaces in this (non-hub) window rather than the Cockpit window. */
+/** The user chose to switch spaces in this (non-hub) window rather than the Handlr window. */
 const THIS_WINDOW_KEY = 'herdr.useThisWindow';
 
 /** The extension's view of the Herdr server. */
@@ -43,13 +48,13 @@ const DOWN_TEXT: Record<DownReason, string> = {
   'not-installed': "Herdr isn't installed.",
   'not-running': "Herdr isn't running.",
   crashed: 'Herdr stopped unexpectedly.',
-  incompatible: "This Herdr version isn't compatible with Herdr Cockpit.",
+  incompatible: "This Herdr version isn't compatible with Herdr Handlr.",
   unreachable: "Herdr is running but isn't answering.",
 };
 /** terminal.integrated.defaultProfile.<key> for this OS. */
 const PLATFORM_KEY = process.platform === 'darwin' ? 'osx' : process.platform === 'win32' ? 'windows' : 'linux';
 /** `herdr plugin install` source of the companion plugin (plugin/ in this repository). */
-const PLUGIN_SOURCE = 'sriharirao92/vscode-herdr-cockpit/plugin';
+const PLUGIN_SOURCE = 'kedasy/vscode-herdr-handlr/plugin';
 /** Quote for a POSIX shell. */
 const shellQuote = (s: string) => (/^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`);
 /** Only task terminals get a description; others show just their name. */
@@ -64,6 +69,7 @@ const PANEL_COMMANDS: Record<string, string> = {
   pinSpace: 'herdr.pinSpace',
   unmountSpace: 'herdr.unmountSpace',
   attach: 'herdr.attach',
+  dismissAttention: 'herdr.dismissAttention',
   review: 'herdr.reviewChanges',
   attention: 'herdr.focusAttention',
   toggleShellPanes: 'herdr.toggleShellPanes',
@@ -83,13 +89,27 @@ const PANEL_COMMANDS: Record<string, string> = {
 
 export function activate(ctx: vscode.ExtensionContext) {
   const cfg = () => vscode.workspace.getConfiguration('herdr');
-  const log = vscode.window.createOutputChannel('Herdr Cockpit');
+  const log = vscode.window.createOutputChannel('Herdr Handlr');
   // The integration test (src/test/vscode) reads the log from the console.
   if (process.env.HERDR_HUB_TEST_SESSION) {
     const append = log.appendLine.bind(log);
-    log.appendLine = (line: string) => (console.log(`[herdr-cockpit log] ${line}`), append(line));
+    log.appendLine = (line: string) => (console.log(`[herdr-handlr log] ${line}`), append(line));
   }
-  const client = new HerdrClient(() => resolveSocketPath(cfg().get<string>('socketPath')));
+  // Keep this backend for the lifetime of the window's terminal attachments and commands.
+  const backend = cfg().get<string>('backend', 'herdr');
+  const socketSetting = backend === 'herdr-core' ? 'coreSocketPath' : 'socketPath';
+  const coreOverride = cfg().get<string>('coreSocketPath');
+  const socketPath = backend === 'herdr-core'
+    ? () => resolveCoreSocket(coreOverride)
+    : () => resolveSocketPath(cfg().get<string>('socketPath'));
+  const core = backend === 'herdr-core' ? new HerdrCore(socketPath) : undefined;
+  const client: HerdrConnection = core ?? new HerdrClient(socketPath);
+  const expectedProtocol = core ? CORE_PROTOCOL : HERDR_PROTOCOL;
+  const binary = () => resolveBinary(cfg().get<string>(core ? 'coreBinaryPath' : 'binaryPath'), !!core);
+  const herdrEnvNow = () => core ? { ...process.env, HC_SOCKET: socketPath() } : herdrEnv(cfg().get<string>('socketPath') || undefined);
+  const statusNow = () => core
+    ? core.status().catch(() => undefined)
+    : serverStatus(binary(), herdrEnvNow());
   // When did each agent enter its current state? (observed locally; Herdr exposes only a sequence number)
   const stateSince = new Map<string, { status?: AgentStatus; at: number }>();
   const showShells = () => cfg().get<boolean>('showShellPanes', true);
@@ -105,7 +125,10 @@ export function activate(ctx: vscode.ExtensionContext) {
     return !logo ? undefined : logo.mono ? { light: logoUri(`${logo.file}-light`), dark: logoUri(`${logo.file}-dark`) } : logoUri(logo.file);
   };
   const terms = new AttachTerminals(
-    () => cfg().get<TerminalLocationSetting>('terminalLocation', 'editor'),
+    () => {
+      const location = cfg().inspect<TerminalLocationSetting>('terminalLocation');
+      return location?.workspaceValue ?? location?.globalValue ?? (core ? 'panel' : 'editor');
+    },
     (pane, startingAs) => {
       const tab = model?.spaces.flatMap((s) => s.tabs).find((t) => t.id === pane.tabId);
       const kind = pane.isAgent ? pane.agentKind : startingAs;
@@ -116,14 +139,16 @@ export function activate(ctx: vscode.ExtensionContext) {
     },
     () => scheduleRender(),
     {
-      binary: () => resolveBinary(cfg().get<string>('binaryPath')),
+      binary,
+      coreSocket: core ? socketPath : undefined,
       env: () => herdrEnvNow(),
       log: (line) => log.appendLine(line),
       // Herdr doesn't say who took a pane over: windows record the panes they take (hubFiles.ts, claims).
-      claim: (paneId) => writeClaim(socketPath(), paneId, { editor: vscode.env.appName, scheme: vscode.env.uriScheme, pid: process.pid, at: Date.now() }),
-      unclaim: (paneId) => removeClaim(socketPath(), paneId, process.pid),
-      holder: (paneId, since) => claimant(readClaim(socketPath(), paneId), { scheme: vscode.env.uriScheme, pid: process.pid }, since),
+      claim: core ? undefined : (paneId) => writeClaim(socketPath(), paneId, { editor: vscode.env.appName, scheme: vscode.env.uriScheme, pid: process.pid, at: Date.now() }),
+      unclaim: core ? undefined : (paneId) => removeClaim(socketPath(), paneId, process.pid),
+      holder: core ? undefined : (paneId, since) => claimant(readClaim(socketPath(), paneId), { scheme: vscode.env.uriScheme, pid: process.pid }, since),
       onTakenOver: (paneId, who, expected) => !expected && tookOver(paneId, who),
+      onUserActivity: (paneId) => void markDoneAttended(paneId),
       request: (method, params, timeoutMs) => client.request(method, params, timeoutMs),
     },
     (paneId) => void closedTabByUser(paneId).catch((e) => log.appendLine(`close in Herdr: ${e?.message ?? e}`)),
@@ -134,9 +159,24 @@ export function activate(ctx: vscode.ExtensionContext) {
   status.show();
 
   let model: Model | undefined;
+  const dismissedDone = new Set(ctx.globalState.get<string[]>(DISMISSED_DONE_KEY, []));
+  const doneKey = (pane: Pane) => `${pane.id}:${pane.raw.agent?.completion_seq ?? pane.raw.agent?.state_change_seq ?? 0}`;
+  const effectiveStatus = (pane: Pane): AgentStatus | undefined =>
+    pane.status === 'done' && dismissedDone.has(doneKey(pane)) ? 'idle' : pane.status;
+  async function markDoneAttended(paneId: string) {
+    const pane = model?.spaces.flatMap((s) => s.tabs).flatMap((t) => t.panes).find((p) => p.id === paneId);
+    if (!pane || pane.status !== 'done') return;
+    const key = doneKey(pane);
+    if (dismissedDone.has(key)) return;
+    dismissedDone.add(key);
+    const keep = [...dismissedDone].slice(-500);
+    await ctx.globalState.update(DISMISSED_DONE_KEY, keep);
+    renderStatus();
+    render();
+  }
   /** Each pane's name at the last snapshot, to notice renames made in Herdr. */
   const paneNames = new Map<string, string>();
-  /** Set further down: write the Cockpit window's status file for the Herdr plugin (debounced). */
+  /** Set further down: write the Handlr window's status file for the Herdr plugin (debounced). */
   let scheduleHubStatus = () => {};
   let eventsLive = false;
   let sub: Subscription | undefined;
@@ -145,21 +185,35 @@ export function activate(ctx: vscode.ExtensionContext) {
   let firstLoad = true;
   let switching = false;
 
-  // The Cockpit window is our own ~/.herdr-cockpit workspace (or, from before the rename, ~/.herdr-hub's); a repo's
-  // settings claiming `herdr.hubWindow` don't make it one (the Cockpit window writes terminal settings into its file).
-  const hubFiles = [hubWorkspaceFile(), legacyHubWorkspaceFile()];
+  // The Handlr window is our own ~/.herdr-handlr workspace (or, from before the rename, ~/.herdr-hub's); a repo's
+  // settings claiming `herdr.hubWindow` don't make it one (the Handlr window writes terminal settings into its file).
+  const hubFiles = [hubWorkspaceFile(), ...legacyHubWorkspaceFiles()];
   const isHubWindow = () => !!cfg().get<boolean>('hubWindow') && hubFiles.includes(vscode.workspace.workspaceFile?.fsPath ?? '');
   const isManagedWindow = () => isHubWindow() || ctx.workspaceState.get<boolean>(MANAGED_KEY, false);
   // git reads each repo's own config; only run it once the window is trusted (see gitInfo.ts).
   const git = (cwd?: string) => (vscode.workspace.isTrusted ? gitInfo(cwd, scheduleRender) : undefined);
 
+  let tasksSpacePath = ctx.workspaceState.get<string>(TASK_SPACE_KEY);
+  const refreshTasks = registerTasks(ctx, () => {
+    const folders = vscode.workspace.workspaceFolders?.filter(folder => folder.uri.scheme === 'file') ?? [];
+    const selected = folders.find(folder => folder.uri.fsPath === tasksSpacePath);
+    if (selected) return selected.uri.fsPath;
+    const mounted = folders.filter(folder => folder.name.startsWith(PREFIX));
+    if (mounted.length === 1) return mounted[0].uri.fsPath;
+    if (!mounted.length && !isHubWindow() && !tasksSpacePath) return folders[0]?.uri.fsPath;
+    return undefined;
+  });
+
+  async function selectTaskSpace(cwd?: string) {
+    tasksSpacePath = cwd && path.resolve(cwd);
+    refreshTasks();
+    await ctx.workspaceState.update(TASK_SPACE_KEY, tasksSpacePath);
+  }
+
   // ---------- connection ----------
   // connecting (startup) / connected → request fails → reconnecting: keep the last view, greyed, for a few
   // seconds (Herdr updates hand off live) → down: diagnose why (connection.ts) and keep retrying with backoff.
   const RECONNECT_GRACE_MS = 4000;
-  const socketPath = () => resolveSocketPath(cfg().get<string>('socketPath'));
-  const binary = () => resolveBinary(cfg().get<string>('binaryPath'));
-  const herdrEnvNow = () => herdrEnv(cfg().get<string>('socketPath') || undefined);
   let conn: Conn = { kind: 'connecting' };
   let failures = 0;
   let lastDiagnosis = 0;
@@ -188,7 +242,7 @@ export function activate(ctx: vscode.ExtensionContext) {
         if (!wasConnected) onConnected();
         // Panes came or went: move the live subscription to the new set. (Only a live one: restarting a
         // failed stream is the poll's job, so a stream that keeps failing can't loop through here.)
-        if (sub && [...paneIdsOf(next)].sort().join(' ') !== subscribedPanes) startEvents();
+        if (sub && !core && [...paneIdsOf(next)].sort().join(' ') !== subscribedPanes) startEvents();
       } while (again);
     } catch (e) {
       await onFailure(e);
@@ -227,7 +281,7 @@ export function activate(ctx: vscode.ExtensionContext) {
     lastDiagnosis = now;
     const before = conn.kind === 'down' ? conn.reason : undefined;
     model = undefined;
-    conn = { kind: 'down', ...(await diagnose(binary(), socketPath(), !!cfg().get<string>('socketPath'), herdrEnvNow(), e)) };
+    conn = { kind: 'down', ...(await diagnose(binary(), socketPath(), !!cfg().get<string>(socketSetting), herdrEnvNow(), e, statusNow, expectedProtocol)) };
     if (conn.reason !== before) log.appendLine(`herdr unavailable: ${conn.reason}${conn.detail ? ` (${conn.detail})` : ''}`);
     render();
     renderStatus();
@@ -267,7 +321,7 @@ export function activate(ctx: vscode.ExtensionContext) {
       const lead = leaderProcess(info);
       if (lead && !isShellProcess(lead.name)) running = describeProcess(lead);
     }
-    const last = space.tabs.flatMap((t) => t.panes).length === 1;
+    const last = !core && space.tabs.flatMap((t) => t.panes).length === 1;
     if (last || (mode === 'ask' && (pane.isAgent || running))) {
       const detail = [
         pane.isAgent ? `${name} is an agent: closing it in Herdr stops it.` : running ? `It's running ${running}.` : undefined,
@@ -289,7 +343,7 @@ export function activate(ctx: vscode.ExtensionContext) {
     const hit = paneOf({ paneId });
     const label = name.trim();
     if (!hit || !label || !isConnected()) return;
-    if (hit.pane.isAgent) {
+    if (hit.pane.isAgent && !core) {
       // Herdr agent names are identifiers (they're also CLI targets).
       const slug = agentSlug(label);
       if (!slug) return void vscode.window.showWarningMessage(`Herdr: agent names use lowercase letters, digits, - and _; "${label}" stays a VS Code tab name only.`);
@@ -365,30 +419,30 @@ export function activate(ctx: vscode.ExtensionContext) {
     renderStatus();
     const logFile = vscode.Uri.joinPath(ctx.globalStorageUri, 'herdr-server.log').fsPath;
     const r = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: 'Starting Herdr…' }, () =>
-      startServer(bin, herdrEnvNow(), logFile),
+      core ? core.start(bin, socketPath(), herdrEnvNow()) : startServer(bin, herdrEnvNow(), logFile),
     );
     conn = prev.kind === 'starting' ? { kind: 'connecting' } : prev;
     if (!r.ok) {
       log.appendLine(`start herdr failed: ${r.error}`);
       render();
       renderStatus();
-      const pick = await vscode.window.showErrorMessage(`Herdr: couldn't start the server. ${r.error ?? ''}`, 'Show Log');
+      const pick = await vscode.window.showErrorMessage(`Herdr: couldn't start the server. ${r.error ?? ''}`, ...(core ? [] : ['Show Log']));
       if (pick) vscode.window.showTextDocument(vscode.Uri.file(logFile));
       return false;
     }
-    log.appendLine(r.already ? 'herdr was already running' : `started herdr server in the background (log: ${logFile})`);
+    log.appendLine(r.already ? `${backend} was already running` : `started ${backend} server in the background${core ? '' : ` (log: ${logFile})`}`);
     await kick();
     return isConnected();
   }
 
-  /** The Cockpit window opened with Herdr stopped: start it, per herdr.startServer (asked once, then remembered). */
+  /** The Handlr window opened with Herdr stopped: start it, per herdr.startServer (asked once, then remembered). */
   async function maybeAutoStart() {
     if (!isHubWindow() || conn.kind !== 'down' || (conn.reason !== 'not-running' && conn.reason !== 'crashed')) return;
     const mode = cfg().get<'ask' | 'always' | 'never'>('startServer', 'ask');
     if (mode === 'never') return;
     if (mode === 'always') return void startHerdr();
     const pick = await vscode.window.showInformationMessage(
-      "Herdr isn't running. Start it in the background whenever the Herdr Cockpit window opens?",
+      "Herdr isn't running. Start it in the background whenever the Herdr Handlr window opens?",
       'Always Start Herdr',
       'Not Now',
       'Never',
@@ -416,7 +470,7 @@ export function activate(ctx: vscode.ExtensionContext) {
   const paneIdsOf = (m: Model | undefined) => (m?.spaces ?? []).flatMap((s) => s.tabs.flatMap((t) => t.panes.map((p) => p.id)));
   let subscribedPanes = '';
   function startEvents() {
-    const panes = paneIdsOf(model);
+    const panes = core ? [] : paneIdsOf(model);
     const key = [...panes].sort().join(' ');
     if (sub && key !== subscribedPanes) {
       sub.dispose(); // dispose() doesn't call onEnd: no "ended" log, no fast polling
@@ -459,6 +513,7 @@ export function activate(ctx: vscode.ExtensionContext) {
     panel.update(
       buildViewState({
         model,
+        dismissedDone,
         showShells: showShells(),
         since: (id) => stateSince.get(id)?.at,
         git,
@@ -466,11 +521,12 @@ export function activate(ctx: vscode.ExtensionContext) {
         attached: (id) => terms.has(id),
         activity: (id) => activity.get(id),
         usage,
-        connection: { ...(conn as object), kind: conn.kind, expectedProtocol: HERDR_PROTOCOL } as ViewConnection,
+        usageDisplay: cfg().get<'used' | 'remaining'>('usageDisplay', 'remaining'),
+        connection: { ...(conn as object), kind: conn.kind, expectedProtocol } as ViewConnection,
         order: cfg().get<'activity' | 'herdr'>('spaceOrder', 'activity'),
         lastActive: (sp) => spaceActivity.get(sp.label),
         // In the sidebar itself: the secondary sidebar shows a single view as a tab and drops its description.
-        versions: { cockpit: String(ctx.extension.packageJSON.version), herdr: conn.kind === 'connected' ? (conn.version ?? undefined) : undefined },
+        versions: { handlr: String(ctx.extension.packageJSON.version), herdr: conn.kind === 'connected' ? (conn.version ?? undefined) : undefined },
       }),
     );
   }
@@ -496,18 +552,47 @@ export function activate(ctx: vscode.ExtensionContext) {
 
   // Agents' plan usage from their local files: once a minute, only while the sidebar is visible.
   let usage: ProviderUsage[] = [];
-  // Live Codex limits start a short-lived `codex app-server`, so ask at most every 5 minutes.
-  let codexLive: { at: number; data?: ProviderUsage } = { at: 0 };
+  // Live Codex limits start a short-lived `codex app-server`, so ask at most every 5 minutes. Codex's
+  // own session logs are a fresh fallback, so its live numbers are dropped when it doesn't answer.
+  const codexLive = new LiveUsage(
+    async () => codexLiveUsage(codexBinary(os.homedir())),
+    5 * 60_000,
+    5 * 60_000,
+    false,
+  );
+  // Live MiniMax limits ask MiniMax's API, at most every 5 minutes. MiniMax keeps those numbers on its
+  // servers, so there is no local fallback: the last good numbers stay (marked stale) when a refresh
+  // fails, and a failed one is retried every minute instead of every 5.
+  const minimaxLive = new LiveUsage(async () => {
+    const r = await minimaxPlanUsage(os.homedir());
+    if (!r.usage) throw new Error(r.error ?? 'MiniMax did not answer');
+    return r.usage;
+  });
   /** Agent kinds running in Herdr right now: only their usage is shown (and read). */
   const runningKinds = () => new Set(model?.spaces.flatMap((s) => s.agents.map((a) => (a.agentKind ?? '').toLowerCase())) ?? []);
   async function pollUsage() {
     if (!panel.visible || !model) return;
     const only = runningKinds();
-    if (only.has('codex') && Date.now() - codexLive.at > 5 * 60_000) {
-      codexLive = { at: Date.now(), data: await codexLiveUsage(codexBinary(os.homedir())) };
-      if (!codexLive.data) log.appendLine('usage: live Codex limits unavailable; using its session logs');
+    if (only.has('codex')) {
+      if (!(await codexLive.refresh())) log.appendLine('usage: live Codex limits unavailable; using its session logs');
     }
-    const opts = { codexLive: codexLive.data, only, kiroMonthlyCredits: cfg().get<number>('kiroMonthlyCredits', 0) };
+    // MiniMax Code's plan quota isn't stored locally: it comes from MiniMax's API (the setting is off by default).
+    if (only.has('mcode') && cfg().get<boolean>('minimaxUsage', false)) {
+      if (!(await minimaxLive.refresh())) log.appendLine(`usage: ${minimaxLive.lastError ?? 'MiniMax plan usage unavailable'}`);
+    }
+    const opts = {
+      codexLive: codexLive.current,
+      // Keep MiniMax in the list even without fresh numbers: the last ones, or the reason there are none.
+      minimaxLive: minimaxLive.current
+        ? minimaxLive.lastError
+          ? { ...minimaxLive.current, error: minimaxLive.lastError }
+          : minimaxLive.current
+        : minimaxLive.lastError
+          ? { id: 'mcode', name: 'MiniMax', windows: [], error: minimaxLive.lastError }
+          : undefined,
+      only,
+      kiroMonthlyCredits: cfg().get<number>('kiroMonthlyCredits', 0),
+    };
     const next = await readUsage(os.homedir(), Date.now(), opts).catch((e) => {
       log.appendLine(`usage: ${e?.message ?? e}`);
       return usage;
@@ -594,7 +679,7 @@ export function activate(ctx: vscode.ExtensionContext) {
     const show = agent.status === 'blocked' ? vscode.window.showWarningMessage : vscode.window.showInformationMessage;
     const pick = await show(`Herdr: ${msg}`, ...actions);
     if (pick === 'Attach') await attachPane(space, agent);
-    if (pick === 'Review changes') await reviewChanges(agent.cwd ?? space.cwd, agent.label);
+    if (pick === 'Review changes') await reviewChanges(agent.cwd ?? space.cwd, agent.label, await reviewScope(agent));
   }
 
   function renderStatus() {
@@ -611,20 +696,22 @@ export function activate(ctx: vscode.ExtensionContext) {
     }
     vscode.commands.executeCommand('setContext', 'herdr.connected', true);
     const agents = model.spaces.flatMap((s) => s.agents);
-    const count = (s: AgentStatus) => agents.filter((a) => a.status === s).length;
+    const count = (s: AgentStatus) => agents.filter((a) => effectiveStatus(a) === s).length;
     const blocked = count('blocked');
     const done = count('done');
     const working = count('working');
+    const idle = count('idle');
     status.text = [
       `$(hubot) ${agents.length}`,
       working ? `$(sync~spin) ${working}` : '',
       blocked ? `$(warning) ${blocked}` : '',
       done ? `$(pass-filled) ${done}` : '',
+      idle ? `$(circle-outline) ${idle}` : '',
     ]
       .filter(Boolean)
       .join('  ');
     status.backgroundColor = blocked ? new vscode.ThemeColor('statusBarItem.warningBackground') : undefined;
-    status.tooltip = `Herdr: ${agents.length} agents, ${working} working, ${blocked} blocked, ${done} done.\nClick to jump to the one that needs you.`;
+    status.tooltip = `Herdr: ${agents.length} agents, ${working} working, ${blocked} blocked, ${done} done, ${idle} idle.\nClick to jump to the one that needs you.`;
     status.command = 'herdr.focusAttention';
     panel.badge = blocked + done ? { value: blocked + done, tooltip: `${blocked} blocked, ${done} done` } : undefined;
   }
@@ -634,8 +721,8 @@ export function activate(ctx: vscode.ExtensionContext) {
     const r = await mountSpace(space, pin);
     if (r === 'no-window') {
       const pick = await vscode.window.showWarningMessage(
-        'Herdr: open a folder or the Herdr Cockpit window first, so spaces can be mounted next to it.',
-        'Set up Cockpit window',
+        'Herdr: open a folder or the Herdr Handlr window first, so spaces can be mounted next to it.',
+        'Set up Handlr window',
       );
       if (pick) vscode.commands.executeCommand('herdr.setupHub');
       return false;
@@ -655,15 +742,16 @@ export function activate(ctx: vscode.ExtensionContext) {
   }
 
   /**
-   * Switching spaces outside the Cockpit window turns the window into an untitled workspace (or adds folders to
-   * the user's own workspace). The first time, offer the Cockpit window instead; a window with no folder can't
+   * Switching spaces outside the Handlr window turns the window into an untitled workspace (or adds folders to
+   * the user's own workspace). The first time, offer the Handlr window instead; a window with no folder can't
    * take spaces, so it goes straight to the hub. True: go ahead here.
    */
   async function useThisWindow(space: Space, pane?: Pane): Promise<boolean> {
     if (isHubWindow() || ctx.workspaceState.get<boolean>(THIS_WINDOW_KEY)) return true;
     const toHub = async () => {
       const q = new URLSearchParams({ v: String(LINK_VERSION), space: space.id, label: space.label, ...(pane && { pane: pane.id }) });
-      writePendingLink(scheme, '/open', q.toString());
+      if (core) q.set('socket', socketPath());
+      writePendingLink(scheme, core ? '/core-open' : '/open', q.toString());
       await openHub();
       return false;
     };
@@ -675,18 +763,18 @@ export function activate(ctx: vscode.ExtensionContext) {
         ? 'This window is an untitled workspace.'
         : `Switching spaces here adds folders to your workspace "${vscode.workspace.name}".`;
     const pick = await vscode.window.showInformationMessage(
-      `${why} Open the Herdr Cockpit window instead?`,
-      { modal: true, detail: "The Cockpit window's first folder never changes, so switching spaces there never restarts your extensions. This window remembers your choice." },
-      'Open Cockpit Window',
+      `${why} Open the Herdr Handlr window instead?`,
+      { modal: true, detail: "The Handlr window's first folder never changes, so switching spaces there never restarts your extensions. This window remembers your choice." },
+      'Open Handlr Window',
       'Use This Window',
     );
-    if (pick === 'Open Cockpit Window') return toHub();
+    if (pick === 'Open Handlr Window') return toHub();
     if (pick !== 'Use This Window') return false;
     await ctx.workspaceState.update(THIS_WINDOW_KEY, true);
     return true;
   }
 
-  /** False when the switch didn't happen in this window (handed to the Cockpit window, or cancelled). */
+  /** False when the switch didn't happen in this window (handed to the Handlr window, or cancelled). */
   /**
    * The editor's Welcome / walkthrough page is in the way once a space is open: close it. The tab API shows
    * it as a tab without an input (like other built-in editors), so it's recognized by its label.
@@ -701,10 +789,11 @@ export function activate(ctx: vscode.ExtensionContext) {
     switching = true;
     try {
       if (!(await ensureMounted(space, !!opts.pin))) return true;
+      if (!opts.pin) await selectTaskSpace(space.cwd);
       closeWelcome();
       if (space.cwd) vscode.commands.executeCommand('revealInExplorer', vscode.Uri.file(space.cwd)).then(undefined, () => {});
       if (!opts.fromHerdr) {
-        await client.request('workspace.focus', { workspace_id: space.id }).catch((e) => log.appendLine(`workspace.focus: ${e.message}`));
+        if (!core) await client.request('workspace.focus', { workspace_id: space.id }).catch((e) => log.appendLine(`workspace.focus: ${e.message}`));
         lastFocusedSpace = space.id; // don't let follow-mode bounce us
       }
       if (!opts.pin && cfg().get<boolean>('closeTerminalsOnSwitch', true)) terms.closeOtherSpaces(space.id);
@@ -712,7 +801,7 @@ export function activate(ctx: vscode.ExtensionContext) {
         // Every pane gets its own tab: agents (most urgent first), then shells in Herdr's tab order.
         // Tabs appear in the order they're opened (editor and panel alike): open all, then focus the first.
         const panes = attachOrder(space, cfg().get<boolean>('autoAttachShells', true));
-        // Following Herdr, a pane another editor's Cockpit window has stays with it (shown read-only here).
+        // Following Herdr, a pane another editor's Handlr window has stays with it (shown read-only here).
         const polite = !!opts.fromHerdr;
         for (const p of panes) terms.attach(p, { preserveFocus: true, polite });
         if (panes[0]) terms.attach(panes[0], { polite });
@@ -755,7 +844,7 @@ export function activate(ctx: vscode.ExtensionContext) {
   async function attachPane(space: Space, pane: Pane, startingAs?: string) {
     if (!terms.has(pane.id) && space.cwd && !(await switchTo(space, { autoAttach: false, pane }))) return;
     terms.attach(pane, { startingAs });
-    if (pane.isAgent) client.request('agent.focus', { target: pane.id }).catch(() => {});
+    if (pane.isAgent && !core) client.request('agent.focus', { target: pane.id }).catch(() => {});
   }
 
   const paneOf = (t?: Target): { space: Space; pane: Pane } | undefined => {
@@ -765,11 +854,62 @@ export function activate(ctx: vscode.ExtensionContext) {
         if (pane) return { space, pane };
       }
   };
-  const spaceFrom = async (t?: Target): Promise<Space | undefined> => {
+  /**
+   * The directories of the current Herdr session: its worktree spaces and the folders its panes run
+   * in. A git worktree is only offered for review when the session has it, so the worktrees left over
+   * from earlier sessions stay out of the list.
+   */
+  /** A pane's screen: what its program shows right now. */
+  const paneText = async (paneId: string): Promise<string> => {
+    try {
+      const r = await client.request<PaneReadResponse>('pane.read', {
+        pane_id: paneId,
+        source: 'detection',
+        lines: 60,
+      });
+      return r.read?.text ?? '';
+    } catch {
+      return ''; // the pane is gone, or the server can't answer
+    }
+  };
+  const sessionPaths = (): string[] => {
+    const paths = new Set<string>();
+    for (const space of model?.spaces ?? []) {
+      const checkout = space.worktree?.checkout_path;
+      if (checkout) paths.add(checkout);
+      if (space.cwd) paths.add(space.cwd);
+      for (const pane of space.tabs.flatMap((tab) => tab.panes)) if (pane.cwd) paths.add(pane.cwd);
+    }
+    return [...paths];
+  };
+  /**
+   * When the current Herdr session started: the server creates its socket then, and the worktrees an
+   * agent creates during the session are newer than that.
+   */
+  const sessionStart = (): number | undefined => {
+    try {
+      return fs.statSync(socketPath()).mtimeMs;
+    } catch {
+      return undefined;
+    }
+  };
+  /** What the review may offer: the session's checkouts, or just the agent's own worktree. */
+  const reviewScope = async (pane?: Pane): Promise<TargetScope> => {
+    const scope: TargetScope = { sessionPaths: sessionPaths(), sessionStart: sessionStart() };
+    if (!pane?.cwd) return scope;
+    // The agent's own screen says which worktree it works in (Codex shows it in its status bar).
+    const text = await paneText(pane.id);
+    if (!text.trim()) return scope;
+    const worktrees = await listWorktrees(pane.cwd);
+    const worktree = worktrees ? worktreeIn(text, worktrees, os.homedir()) : undefined;
+    if (worktree) scope.agentWorktree = worktree.path;
+    return scope;
+  };
+  const spaceFrom = async (t?: Target, title = 'Switch to Herdr space'): Promise<Space | undefined> => {
     const hit = model?.spaces.find((s) => s.id === t?.spaceId) ?? paneOf(t)?.space;
     if (hit) return hit;
     if (!isConnected()) {
-      if (await ensureConnected()) return spaceFrom(t);
+      if (await ensureConnected()) return spaceFrom(t, title);
       return;
     }
     if (!model?.spaces.length) {
@@ -778,7 +918,7 @@ export function activate(ctx: vscode.ExtensionContext) {
     }
     const pick = await vscode.window.showQuickPick(
       model.spaces.map((s) => ({ label: s.label, description: [s.status, s.cwd].filter(Boolean).join(' · '), s })),
-      { title: 'Switch to Herdr space' },
+      { title },
     );
     return pick?.s;
   };
@@ -787,6 +927,7 @@ export function activate(ctx: vscode.ExtensionContext) {
   const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
   const manage: ManageDeps = {
     actions: new HerdrActions(client),
+    core: !!core,
     async findPane(paneId) {
       for (let i = 0; i < 15; i++) {
         await refresh();
@@ -803,7 +944,7 @@ export function activate(ctx: vscode.ExtensionContext) {
       return g && !g.detached ? g.branch : undefined;
     },
     agentNames: () => model?.spaces.flatMap((s) => s.agents.map((a) => a.raw.agent?.name).filter((n): n is string => !!n)) ?? [],
-    agents: () => cfg().get<string[]>('agents', ['claude', 'codex', 'kiro', 'cursor']),
+    agents: () => cfg().get<string[]>('agents', ['claude', 'codex', 'kiro', 'cursor', 'mcode']),
     renameTerminal: async (paneId, name) => terms.rename(paneId, name),
     ensureConnected: () => ensureConnected(),
     log: (m) => log.appendLine(m),
@@ -848,6 +989,11 @@ export function activate(ctx: vscode.ExtensionContext) {
     { dispose: () => { clearTimeout(pollTimer); clearInterval(redrawTimer); clearInterval(activityTimer); clearInterval(usageTimer); clearTimeout(renderTimer); stopWatchingSocket(); sub?.dispose(); } },
     vscode.workspace.onDidChangeConfiguration((e) => {
       if (!e.affectsConfiguration('herdr')) return;
+      if ((e.affectsConfiguration('herdr.backend') && cfg().get('backend', 'herdr') !== backend)
+        || (core && e.affectsConfiguration('herdr.coreSocketPath') && cfg().get('coreSocketPath') !== coreOverride)) {
+        void vscode.window.showInformationMessage('Reload this window to change the Herdr connection.', 'Reload Window')
+          .then((pick) => { if (pick) return vscode.commands.executeCommand('workbench.action.reloadWindow'); });
+      }
       render();
       if (e.affectsConfiguration('herdr.showShellPanes')) pollActivity();
     }),
@@ -856,19 +1002,20 @@ export function activate(ctx: vscode.ExtensionContext) {
 
     vscode.commands.registerCommand('herdr.refresh', () => kick()),
     vscode.commands.registerCommand('herdr.startServer', () => startHerdr()),
-    vscode.commands.registerCommand('herdr.openInstallDocs', () => vscode.env.openExternal(vscode.Uri.parse('https://herdr.dev'))),
+    vscode.commands.registerCommand('herdr.openInstallDocs', () => vscode.env.openExternal(vscode.Uri.parse(core ? 'https://github.com/herdrdev/herdr-core#install' : 'https://herdr.dev'))),
     vscode.commands.registerCommand('herdr.copyDiagnostics', async () => {
-      const st = await serverStatus(binary(), herdrEnvNow());
+      const st = await statusNow();
       const text = [
-        `Herdr Cockpit ${ctx.extension.packageJSON.version} · VS Code ${vscode.version} · ${process.platform}`,
+        `Herdr Handlr ${ctx.extension.packageJSON.version} · VS Code ${vscode.version} · ${process.platform}`,
+        `backend: ${backend}`,
         `connection: ${JSON.stringify(conn)}`,
         `binary: ${binary()} (${binaryFound(binary()) ? 'found' : 'NOT FOUND'})`,
-        `socket: ${socketPath()}${cfg().get<string>('socketPath') ? ' (herdr.socketPath)' : ''} (${fs.existsSync(socketPath()) ? 'exists' : 'missing'})`,
-        `herdr status server: ${st ? JSON.stringify(st) : 'no answer'}`,
-        `expected protocol: ${HERDR_PROTOCOL}`,
+        `socket: ${socketPath()}${cfg().get<string>(socketSetting) ? ` (herdr.${socketSetting})` : ''} (${fs.existsSync(socketPath()) ? 'exists' : 'missing'})`,
+        `${core ? 'herdr-core hello' : 'herdr status server'}: ${st ? JSON.stringify(st) : 'no answer'}`,
+        `expected protocol: ${expectedProtocol}`,
       ].join('\n');
       await vscode.env.clipboard.writeText(text);
-      vscode.window.showInformationMessage('Herdr Cockpit: diagnostics copied to the clipboard.');
+      vscode.window.showInformationMessage('Herdr Handlr: diagnostics copied to the clipboard.');
     }),
     vscode.commands.registerCommand('herdr.connectionMenu', async () => {
       if (isConnected()) return vscode.commands.executeCommand('herdr.focusAttention');
@@ -891,6 +1038,12 @@ export function activate(ctx: vscode.ExtensionContext) {
       const sp = await spaceFrom(t);
       if (sp) await switchTo(sp);
     }),
+    vscode.commands.registerCommand('herdr.spaceTasks', async (t?: Target) => {
+      if (!cfg().get<boolean>('tasksEnabled', false)) return;
+      const sp = await spaceFrom(t);
+      if (!sp?.cwd || !(await switchTo(sp)) || tasksSpacePath !== path.resolve(sp.cwd)) return;
+      await vscode.commands.executeCommand('herdr.tasks.focus');
+    }),
     vscode.commands.registerCommand('herdr.pinSpace', async (t?: Target) => {
       const sp = await spaceFrom(t);
       if (sp) await switchTo(sp, { pin: true });
@@ -899,6 +1052,7 @@ export function activate(ctx: vscode.ExtensionContext) {
       const sp = await spaceFrom(t);
       if (sp) {
         await unmountSpace(sp);
+        if (sp.cwd && path.resolve(sp.cwd) === tasksSpacePath) await selectTaskSpace();
         render();
       }
     }),
@@ -906,11 +1060,16 @@ export function activate(ctx: vscode.ExtensionContext) {
       const hit = paneOf(t);
       if (hit) await attachPane(hit.space, hit.pane);
     }),
+    vscode.commands.registerCommand('herdr.dismissAttention', async (t?: Target) => {
+      const hit = paneOf(t);
+      if (!hit || hit.pane.status !== 'done') return;
+      await markDoneAttended(hit.pane.id);
+    }),
     vscode.commands.registerCommand('herdr.reviewChanges', async (t?: Target) => {
       const hit = paneOf(t);
-      if (hit) return reviewChanges(hit.pane.cwd ?? hit.space.cwd, hit.pane.label);
-      const sp = await spaceFrom(t);
-      if (sp) await reviewChanges(sp.cwd, sp.label);
+      if (hit) return reviewChanges(hit.pane.cwd ?? hit.space.cwd, hit.pane.label, await reviewScope(hit.pane));
+      const sp = await spaceFrom(t, 'Review changes in…');
+      if (sp) await reviewChanges(sp.cwd, sp.label, await reviewScope());
     }),
     vscode.commands.registerCommand('herdr.toggleShellPanes', () =>
       cfg().update('showShellPanes', !showShells(), vscode.ConfigurationTarget.Global),
@@ -956,18 +1115,20 @@ export function activate(ctx: vscode.ExtensionContext) {
     }),
     vscode.commands.registerCommand('herdr.focusAttention', async () => {
       if (!model) return refresh();
-      const rank: AgentStatus[] = ['blocked', 'done'];
-      for (const s of rank)
-        for (const sp of model.spaces) {
-          const a = sp.agents.find((x) => x.status === s);
-          if (a) return attachPane(sp, a);
-        }
+      const rank: Partial<Record<AgentStatus, number>> = { blocked: 0, done: 1 };
+      const candidates = model.spaces.flatMap((space) => space.agents
+        .filter((agent) => effectiveStatus(agent) === 'blocked' || effectiveStatus(agent) === 'done')
+        .map((agent) => ({ space, agent })));
+      candidates.sort((a, b) => rank[effectiveStatus(a.agent)!]! - rank[effectiveStatus(b.agent)!]! ||
+        (stateSince.get(a.agent.id)?.at ?? 0) - (stateSince.get(b.agent.id)?.at ?? 0));
+      if (candidates[0]) return attachPane(candidates[0].space, candidates[0].agent);
       vscode.window.showInformationMessage('Herdr: no agent needs attention right now.');
     }),
     vscode.commands.registerCommand('herdr.openTui', () => {
       const t = vscode.window.createTerminal({
-        name: 'herdr',
-        shellPath: resolveBinary(cfg().get<string>('binaryPath')),
+        name: backend,
+        shellPath: binary(),
+        env: core ? { HC_SOCKET: socketPath() } : undefined,
         iconPath: new vscode.ThemeIcon('layout-sidebar-left'),
         location: { viewColumn: vscode.ViewColumn.Active },
       });
@@ -975,6 +1136,7 @@ export function activate(ctx: vscode.ExtensionContext) {
       setTimeout(() => kick(), 1500);
     }),
     vscode.commands.registerCommand('herdr.toggleFollow', async () => {
+      if (core) return vscode.window.showInformationMessage('Follow mode is available with the legacy Herdr backend.');
       const on = !cfg().get<boolean>('followMode', true);
       await cfg().update('followMode', on, vscode.ConfigurationTarget.Global);
       if (on) await ctx.workspaceState.update(MANAGED_KEY, true);
@@ -985,6 +1147,7 @@ export function activate(ctx: vscode.ExtensionContext) {
       await openHub();
     }),
     vscode.commands.registerCommand('herdr.installPlugin', () => {
+      if (core) return vscode.window.showInformationMessage('The Handlr plugin is available with the legacy Herdr backend.');
       // Herdr previews what the plugin runs and asks before installing; the user confirms in this terminal.
       const t = vscode.window.createTerminal({ name: 'Install Herdr plugin', iconPath: new vscode.ThemeIcon('extensions') });
       t.show();
@@ -1001,7 +1164,7 @@ export function activate(ctx: vscode.ExtensionContext) {
     }),
   );
 
-  // ---------- Cockpit window, deep links, files for the Herdr plugin (hubFiles.ts) ----------
+  // ---------- Handlr window, deep links, files for the Herdr plugin (hubFiles.ts) ----------
   const scheme = vscode.env.uriScheme;
   const extensionVersion: string = ctx.extension.packageJSON.version;
 
@@ -1009,8 +1172,8 @@ export function activate(ctx: vscode.ExtensionContext) {
   async function openHub(newWindow = true) {
     const file = ensureHubWorkspace({
       'herdr.hubWindow': true,
-      'files.exclude': { 'herdr-cockpit.code-workspace': true },
-      // Cockpit window = editor + Herdr; hide the built-in AI chat here only.
+      'files.exclude': { 'herdr-handlr.code-workspace': true, 'herdr-cockpit.code-workspace': true, 'herdr-hub.code-workspace': true },
+      // Handlr window = editor + Herdr; hide the built-in AI chat here only.
       'chat.disableAIFeatures': true,
       'workbench.secondarySideBar.defaultVisibility': 'visible',
       'terminal.integrated.tabs.description': HUB_TAB_DESCRIPTION,
@@ -1026,14 +1189,15 @@ export function activate(ctx: vscode.ExtensionContext) {
 
   /**
    * A link from the Herdr plugin (or anywhere: links are validated in parseLink and can only pick a space,
-   * pane or file). Links act in the Cockpit window; another window hands them over and opens the hub.
+   * pane or file). Links act in the Handlr window; another window hands them over and opens the hub.
    */
   async function handleLink(uri: vscode.Uri) {
+    if (core) return vscode.window.showWarningMessage('This Handlr link requires the legacy Herdr backend.');
     let req: LinkRequest;
     try {
       req = parseLink(uri.path, uri.query);
     } catch (e: any) {
-      vscode.window.showWarningMessage(`Herdr Cockpit: can't open this link: ${e.message}.`);
+      vscode.window.showWarningMessage(`Herdr Handlr: can't open this link: ${e.message}.`);
       return;
     }
     if (!isHubWindow()) {
@@ -1048,7 +1212,7 @@ export function activate(ctx: vscode.ExtensionContext) {
     log.appendLine(`link: ${req.kind} ${JSON.stringify(req)}`);
     if (req.session !== undefined && req.session !== currentSession()) {
       const pick = await vscode.window.showWarningMessage(
-        `This link is for the Herdr session "${req.session}", but Herdr Cockpit is connected to ${currentSession() ? `"${currentSession()}"` : 'the default session'}.`,
+        `This link is for the Herdr session "${req.session}", but Herdr Handlr is connected to ${currentSession() ? `"${currentSession()}"` : 'the default session'}.`,
         `Switch to "${req.session}"`,
       );
       if (!pick) return;
@@ -1071,7 +1235,7 @@ export function activate(ctx: vscode.ExtensionContext) {
         if (ok !== 'Open') return;
       }
       const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(req.path)).then(undefined, () => undefined);
-      if (!doc) return void vscode.window.showWarningMessage(`Herdr Cockpit: can't open ${req.path}.`);
+      if (!doc) return void vscode.window.showWarningMessage(`Herdr Handlr: can't open ${req.path}.`);
       const pos = new vscode.Position(Math.max(0, (req.line ?? 1) - 1), Math.max(0, (req.col ?? 1) - 1));
       await vscode.window.showTextDocument(doc, { selection: new vscode.Range(pos, pos), preview: false });
       return;
@@ -1082,10 +1246,10 @@ export function activate(ctx: vscode.ExtensionContext) {
     const sp = hit?.space ?? model?.spaces.find((s) => s.id === req.space) ?? (req.label ? model?.spaces.find((s) => s.label === req.label) : undefined);
     vscode.commands.executeCommand('herdr.spaces.focus').then(undefined, () => {});
     if (!sp) {
-      if (req.space || req.label || req.pane) vscode.window.showWarningMessage(`Herdr Cockpit: that space or pane isn't in Herdr anymore.`);
+      if (req.space || req.label || req.pane) vscode.window.showWarningMessage(`Herdr Handlr: that space or pane isn't in Herdr anymore.`);
       return;
     }
-    if (req.kind === 'review') return reviewChanges(hit?.pane.cwd ?? sp.cwd, hit?.pane.label ?? sp.label);
+    if (req.kind === 'review') return reviewChanges(hit?.pane.cwd ?? sp.cwd, hit?.pane.label ?? sp.label, await reviewScope(hit?.pane));
     await ctx.workspaceState.update(MANAGED_KEY, true);
     if (terms.spaces()[0] !== sp.id || !isMounted(sp)) await switchTo(sp);
     if (hit) await attachPane(sp, hit.pane);
@@ -1094,7 +1258,15 @@ export function activate(ctx: vscode.ExtensionContext) {
   // ---------- the built-in tabs' own commands: find, scrolling the history, output, file links ----------
 
   /** `herdr.terminalActive`: the focused terminal is a Herdr tab (its keybindings apply). */
-  const terminalContext = () => void vscode.commands.executeCommand('setContext', 'herdr.terminalActive', !!terms.ptyOf(vscode.window.activeTerminal));
+  const terminalContext = () => {
+    const terminal = vscode.window.activeTerminal;
+    void vscode.commands.executeCommand('setContext', 'herdr.terminalActive', !!terms.ptyOf(terminal));
+  };
+  const terminalFocused = (terminal: vscode.Terminal | undefined) => {
+    const pane = terms.paneOf(terminal);
+    if (pane) void markDoneAttended(pane.paneId);
+    terminalContext();
+  };
   const tabAction = (a: TabAction) => () => {
     const pty = terms.ptyOf(vscode.window.activeTerminal);
     if (pty) pty.action(a);
@@ -1104,7 +1276,7 @@ export function activate(ctx: vscode.ExtensionContext) {
   const besideTerminal = () => (vscode.window.tabGroups.activeTabGroup.activeTab?.input instanceof vscode.TabInputTerminal ? vscode.ViewColumn.Beside : vscode.ViewColumn.Active);
   type FileLink = vscode.TerminalLink & { uri: vscode.Uri; line?: number; col?: number };
   ctx.subscriptions.push(
-    vscode.window.onDidChangeActiveTerminal(terminalContext),
+    vscode.window.onDidChangeActiveTerminal(terminalFocused),
     vscode.window.onDidOpenTerminal(() => setTimeout(terminalContext, 200)), // adopted a moment after it opens
     vscode.commands.registerCommand('herdr.terminal.find', tabAction('find')),
     vscode.commands.registerCommand('herdr.terminal.findNext', tabAction('find-next')),
@@ -1114,6 +1286,16 @@ export function activate(ctx: vscode.ExtensionContext) {
     vscode.commands.registerCommand('herdr.terminal.scrollToTop', tabAction('top')),
     vscode.commands.registerCommand('herdr.terminal.scrollToBottom', tabAction('bottom')),
     vscode.commands.registerCommand('herdr.terminal.openOutput', tabAction('output')),
+    vscode.commands.registerCommand('herdr.terminal.reviewChanges', async () => {
+      const at = terms.paneOf(vscode.window.activeTerminal);
+      const hit = at ? paneOf({ paneId: at.paneId }) : undefined;
+      const cwd = hit?.pane.cwd ?? hit?.space.cwd;
+      if (!cwd) {
+        vscode.window.showWarningMessage('Herdr: no working directory known for this terminal.');
+        return;
+      }
+      await reviewChanges(cwd, hit?.pane.label ?? hit?.space.label ?? 'this terminal', await reviewScope(hit?.pane));
+    }),
     vscode.window.registerTerminalLinkProvider({
       // `src/foo.ts:42` printed in a pane, resolved against the pane's folder (the editor's own links don't know it).
       async provideTerminalLinks(context) {
@@ -1153,7 +1335,15 @@ export function activate(ctx: vscode.ExtensionContext) {
     const p = takePendingLink(scheme);
     if (!p) return;
     try {
-      runLink(parseLink(p.path, p.query)).catch((e) => log.appendLine(`link failed: ${e?.message ?? e}`));
+      let req: LinkRequest;
+      if (core) {
+        const q = new URLSearchParams(p.query);
+        if (p.path !== '/core-open' || q.get('socket') !== socketPath()) return;
+        req = { kind: 'open', space: q.get('space') ?? undefined, pane: q.get('pane') ?? undefined };
+      } else {
+        req = parseLink(p.path, p.query);
+      }
+      runLink(req).catch((e) => log.appendLine(`link failed: ${e?.message ?? e}`));
     } catch {
       // validated before it was written; a stale or edited file is ignored
     }
@@ -1161,7 +1351,7 @@ export function activate(ctx: vscode.ExtensionContext) {
   let handoffWatch: fs.FSWatcher | undefined;
   if (isHubWindow())
     try {
-      fs.mkdirSync(hubDir(), { recursive: true }); // a pre-rename Cockpit window may not have it yet
+      fs.mkdirSync(hubDir(), { recursive: true }); // a pre-rename Handlr window may not have it yet
       handoffWatch = fs.watch(hubDir(), (_e, name) => {
         if (name === 'pending-link.json') setTimeout(takeHandoff, 100);
       });
@@ -1169,7 +1359,7 @@ export function activate(ctx: vscode.ExtensionContext) {
       // no hub folder yet
     }
 
-  // Tell the Herdr plugin this editor has Herdr Cockpit, and how to start it from a terminal.
+  // Tell the Herdr plugin this editor has Herdr Handlr, and how to start it from a terminal.
   try {
     let applicationName: string | undefined;
     try {
@@ -1196,7 +1386,7 @@ export function activate(ctx: vscode.ExtensionContext) {
     // best effort
   }
 
-  // The Cockpit window's state, for the plugin's status pane: written on change, plus a heartbeat.
+  // The Handlr window's state, for the plugin's status pane: written on change, plus a heartbeat.
   let lastHubStatus = '';
   let hubStatusAt = 0;
   function writeStatusNow() {
@@ -1265,7 +1455,7 @@ export function activate(ctx: vscode.ExtensionContext) {
   }
   terminalDefaults();
 
-  // Cockpit window: make "+" create Herdr tabs here: "Herdr Shell" becomes this workspace's default profile.
+  // Handlr window: make "+" create Herdr tabs here: "Herdr Shell" becomes this workspace's default profile.
   // VS Code only applies a workspace default profile in a trusted workspace.
   if (isHubWindow()) {
     const term = vscode.workspace.getConfiguration('terminal.integrated');
@@ -1276,13 +1466,13 @@ export function activate(ctx: vscode.ExtensionContext) {
       );
     };
     once(`defaultProfile.${PLATFORM_KEY}`, SHELL_PROFILE_TITLE);
-    // No Welcome page when the Cockpit window opens (a value you set is left alone).
+    // No Welcome page when the Handlr window opens (a value you set is left alone).
     const wb = vscode.workspace.getConfiguration('workbench');
     const startup = wb.inspect('startupEditor');
     if (startup?.workspaceValue === undefined && startup?.globalValue === undefined)
       wb.update('startupEditor', 'none', vscode.ConfigurationTarget.Workspace).then(undefined, (e) => log.appendLine(`could not set workbench.startupEditor: ${e?.message ?? e}`));
     if (!vscode.workspace.isTrusted) log.appendLine('hub workspace is not trusted: VS Code ignores its default terminal profile, so "+" opens local shells');
-    // Open the sidebar the first time this Cockpit window opens. Editors with a horizontal activity bar (Cursor) hide
+    // Open the sidebar the first time this Handlr window opens. Editors with a horizontal activity bar (Cursor) hide
     // extension icons behind an overflow menu, so new users can't find it. Once only: after that, wherever the
     // user put (or closed) the view is left alone.
     if (!ctx.workspaceState.get<boolean>(REVEALED_KEY)) {
@@ -1301,7 +1491,7 @@ export function activate(ctx: vscode.ExtensionContext) {
 
   /**
    * A window just opened without a folder (a new window, or the editor's first launch): offer to make it the
-   * hub, so you don't have to find the sidebar or run Set Up Cockpit Window (herdr.offerHubOnStartup).
+   * hub, so you don't have to find the sidebar or run Set Up Handlr Window (herdr.offerHubOnStartup).
    */
   async function maybeOfferHub() {
     const hasFolder = !!vscode.workspace.workspaceFolders?.length || !!vscode.workspace.workspaceFile;
@@ -1314,13 +1504,13 @@ export function activate(ctx: vscode.ExtensionContext) {
     });
     if (!offer) return;
     const pick = await vscode.window.showInformationMessage(
-      'Working with agents? Open Herdr Cockpit here to see your Herdr spaces, agents and shells.',
-      'Open Herdr Cockpit',
+      'Working with agents? Open Herdr Handlr here to see your Herdr spaces, agents and shells.',
+      'Open Herdr Handlr',
       'Not Now',
       "Don't Ask Again",
     );
     // An empty window becomes the hub; one with your project keeps it and the hub opens in a new window.
-    if (pick === 'Open Herdr Cockpit') await openHub(hasFolder);
+    if (pick === 'Open Herdr Handlr') await openHub(hasFolder);
     else if (pick === "Don't Ask Again") await cfg().update('offerHubOnStartup', 'never', vscode.ConfigurationTarget.Global);
   }
 }

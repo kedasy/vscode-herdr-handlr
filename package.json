@@ -1,9 +1,9 @@
 {
-  "name": "herdr-cockpit",
-  "displayName": "Herdr Cockpit",
+  "name": "herdr-handlr",
+  "displayName": "Herdr Handlr",
   "description": "Your Herdr agents and spaces in one VS Code window: files, git, diffs and all your extensions next to the agents, with Claude Code, Codex and Kiro usage in one place. No extra Herdr plugins or windows.",
-  "version": "0.2.6",
-  "publisher": "sriharirao",
+  "version": "0.5.0",
+  "publisher": "kedasy",
   "icon": "media/icon.png",
   "galleryBanner": {
     "color": "#121826",
@@ -12,11 +12,11 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/sriharirao92/vscode-herdr-cockpit.git"
+    "url": "https://github.com/kedasy/vscode-herdr-handlr.git"
   },
-  "homepage": "https://github.com/sriharirao92/vscode-herdr-cockpit#readme",
+  "homepage": "https://github.com/kedasy/vscode-herdr-handlr#readme",
   "bugs": {
-    "url": "https://github.com/sriharirao92/vscode-herdr-cockpit/issues"
+    "url": "https://github.com/kedasy/vscode-herdr-handlr/issues"
   },
   "engines": {
     "vscode": "^1.90.0"
@@ -31,6 +31,8 @@
     "claude code",
     "codex",
     "kiro",
+    "minimax",
+    "mcode",
     "usage",
     "terminal",
     "multiplexer",
@@ -47,7 +49,7 @@
       "activitybar": [
         {
           "id": "herdr",
-          "title": "Herdr Cockpit",
+          "title": "Herdr Handlr",
           "icon": "media/herdr.svg"
         }
       ]
@@ -58,200 +60,262 @@
           "type": "webview",
           "id": "herdr.spaces",
           "name": "Spaces & Agents"
+        },
+        {
+          "id": "herdr.tasks",
+          "name": "Tasks",
+          "when": "config.herdr.tasksEnabled"
         }
       ]
     },
     "commands": [
       {
+        "command": "herdr.spaceTasks",
+        "title": "Open Tasks for This Space",
+        "category": "Herdr Handlr"
+      },
+      {
+        "command": "herdr.tasks.refresh",
+        "title": "Refresh Tasks",
+        "category": "Herdr Handlr",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "herdr.tasks.create",
+        "title": "New Task",
+        "category": "Herdr Handlr",
+        "icon": "$(add)"
+      },
+      {
+        "command": "herdr.tasks.approve",
+        "title": "Approve Task",
+        "category": "Herdr Handlr",
+        "icon": "$(check)"
+      },
+      {
+        "command": "herdr.tasks.sendBack",
+        "title": "Send Task Back",
+        "category": "Herdr Handlr",
+        "icon": "$(discard)"
+      },
+      {
         "command": "herdr.refresh",
         "title": "Refresh",
-        "category": "Herdr Cockpit",
+        "category": "Herdr Handlr",
         "icon": "$(refresh)"
       },
       {
         "command": "herdr.switchSpace",
         "title": "Switch to Space",
-        "category": "Herdr Cockpit",
+        "category": "Herdr Handlr",
         "icon": "$(arrow-right)"
       },
       {
         "command": "herdr.pinSpace",
         "title": "Mount Space Alongside (Pin)",
-        "category": "Herdr Cockpit",
+        "category": "Herdr Handlr",
         "icon": "$(pin)"
       },
       {
         "command": "herdr.unmountSpace",
         "title": "Unmount Space",
-        "category": "Herdr Cockpit",
+        "category": "Herdr Handlr",
         "icon": "$(close)"
       },
       {
         "command": "herdr.attach",
         "title": "Attach Terminal",
-        "category": "Herdr Cockpit",
+        "category": "Herdr Handlr",
         "icon": "$(terminal)"
       },
       {
         "command": "herdr.reviewChanges",
-        "title": "Review Agent Changes",
-        "category": "Herdr Cockpit",
+        "title": "Review Changes…",
+        "category": "Herdr Handlr",
         "icon": "$(diff)"
       },
       {
         "command": "herdr.focusAttention",
         "title": "Jump to Agent Needing Attention",
-        "category": "Herdr Cockpit"
+        "category": "Herdr Handlr"
       },
       {
         "command": "herdr.openTui",
         "title": "Open Herdr TUI",
-        "category": "Herdr Cockpit",
+        "category": "Herdr Handlr",
         "icon": "$(window)"
       },
       {
         "command": "herdr.setupHub",
-        "title": "Set Up Cockpit Window",
-        "category": "Herdr Cockpit"
+        "title": "Set Up Handlr Window",
+        "category": "Herdr Handlr"
       },
       {
         "command": "herdr.toggleFollow",
         "title": "Follow Herdr Focus",
-        "category": "Herdr Cockpit",
+        "category": "Herdr Handlr",
         "toggled": "config.herdr.followMode"
       },
       {
         "command": "herdr.dumpSnapshot",
         "title": "Show Raw Session Snapshot",
-        "category": "Herdr Cockpit"
+        "category": "Herdr Handlr"
       },
       {
         "command": "herdr.toggleShellPanes",
         "title": "Toggle Shell Panes",
-        "category": "Herdr Cockpit",
+        "category": "Herdr Handlr",
         "icon": "$(terminal)"
       },
       {
         "command": "herdr.openSettings",
         "title": "Settings",
-        "category": "Herdr Cockpit",
+        "category": "Herdr Handlr",
         "icon": "$(settings-gear)"
       },
       {
         "command": "herdr.showRaw",
         "title": "Show Raw Herdr Record",
-        "category": "Herdr Cockpit",
+        "category": "Herdr Handlr",
         "icon": "$(json)"
       },
       {
         "command": "herdr.openHelp",
         "title": "How to Read the Sidebar",
-        "category": "Herdr Cockpit",
+        "category": "Herdr Handlr",
         "icon": "$(question)"
       },
       {
         "command": "herdr.newTab",
         "title": "New Tab…",
-        "category": "Herdr Cockpit",
+        "category": "Herdr Handlr",
         "icon": "$(add)"
       },
       {
         "command": "herdr.rename",
         "title": "Rename…",
-        "category": "Herdr Cockpit"
+        "category": "Herdr Handlr"
       },
       {
         "command": "herdr.closeInHerdr",
         "title": "Close in Herdr…",
-        "category": "Herdr Cockpit"
+        "category": "Herdr Handlr"
       },
       {
         "command": "herdr.newSpace",
         "title": "New Space…",
-        "category": "Herdr Cockpit",
+        "category": "Herdr Handlr",
         "icon": "$(add)"
       },
       {
         "command": "herdr.setupClaudeUsage",
         "title": "Show Claude Plan Limits in the Sidebar…",
-        "category": "Herdr Cockpit"
+        "category": "Herdr Handlr"
       },
       {
         "command": "herdr.setKiroCredits",
         "title": "Set Kiro Monthly Credits…",
-        "category": "Herdr Cockpit"
+        "category": "Herdr Handlr"
       },
       {
         "command": "herdr.startServer",
         "title": "Start Herdr",
-        "category": "Herdr Cockpit",
+        "category": "Herdr Handlr",
         "icon": "$(play)"
       },
       {
         "command": "herdr.copyDiagnostics",
         "title": "Copy Diagnostics",
-        "category": "Herdr Cockpit"
+        "category": "Herdr Handlr"
       },
       {
         "command": "herdr.connectionMenu",
         "title": "Connection Options",
-        "category": "Herdr Cockpit"
+        "category": "Herdr Handlr"
       },
       {
         "command": "herdr.openInstallDocs",
         "title": "Install Herdr",
-        "category": "Herdr Cockpit"
+        "category": "Herdr Handlr"
       },
       {
         "command": "herdr.installPlugin",
         "title": "Install the Herdr Plugin",
-        "category": "Herdr Cockpit"
+        "category": "Herdr Handlr"
       },
       {
         "command": "herdr.terminal.find",
         "title": "Find in Terminal (Whole History)",
-        "category": "Herdr Cockpit",
+        "category": "Herdr Handlr",
         "icon": "$(search)"
       },
       {
         "command": "herdr.terminal.findNext",
         "title": "Find Next in Terminal (Older)",
-        "category": "Herdr Cockpit"
+        "category": "Herdr Handlr"
       },
       {
         "command": "herdr.terminal.findPrevious",
         "title": "Find Previous in Terminal (Newer)",
-        "category": "Herdr Cockpit"
+        "category": "Herdr Handlr"
       },
       {
         "command": "herdr.terminal.pageUp",
         "title": "Terminal: Scroll Page Up",
-        "category": "Herdr Cockpit"
+        "category": "Herdr Handlr"
       },
       {
         "command": "herdr.terminal.pageDown",
         "title": "Terminal: Scroll Page Down",
-        "category": "Herdr Cockpit"
+        "category": "Herdr Handlr"
       },
       {
         "command": "herdr.terminal.scrollToTop",
         "title": "Terminal: Scroll to Top of History",
-        "category": "Herdr Cockpit"
+        "category": "Herdr Handlr"
       },
       {
         "command": "herdr.terminal.scrollToBottom",
         "title": "Terminal: Scroll to Bottom",
-        "category": "Herdr Cockpit"
+        "category": "Herdr Handlr"
       },
       {
         "command": "herdr.terminal.openOutput",
         "title": "Open Terminal Output in Editor",
-        "category": "Herdr Cockpit",
+        "category": "Herdr Handlr",
         "icon": "$(go-to-file)"
+      },
+      {
+        "command": "herdr.terminal.reviewChanges",
+        "title": "Review Changes in This Terminal",
+        "category": "Herdr Handlr",
+        "icon": "$(diff)"
       }
     ],
     "menus": {
+      "view/item/context": [
+        {
+          "command": "herdr.tasks.approve",
+          "when": "view == herdr.tasks && viewItem == herdrTaskReview",
+          "group": "review@1"
+        },
+        {
+          "command": "herdr.tasks.sendBack",
+          "when": "view == herdr.tasks && viewItem == herdrTaskReview",
+          "group": "review@2"
+        }
+      ],
       "view/title": [
+        {
+          "command": "herdr.tasks.create",
+          "when": "view == herdr.tasks",
+          "group": "navigation@1"
+        },
+        {
+          "command": "herdr.tasks.refresh",
+          "when": "view == herdr.tasks",
+          "group": "navigation@2"
+        },
         {
           "command": "herdr.openHelp",
           "when": "view == herdr.spaces",
@@ -294,6 +358,26 @@
         }
       ],
       "commandPalette": [
+        {
+          "command": "herdr.spaceTasks",
+          "when": "config.herdr.tasksEnabled"
+        },
+        {
+          "command": "herdr.tasks.refresh",
+          "when": "config.herdr.tasksEnabled"
+        },
+        {
+          "command": "herdr.tasks.create",
+          "when": "config.herdr.tasksEnabled"
+        },
+        {
+          "command": "herdr.tasks.approve",
+          "when": "false"
+        },
+        {
+          "command": "herdr.tasks.sendBack",
+          "when": "false"
+        },
         {
           "command": "herdr.pinSpace",
           "when": "false"
@@ -357,9 +441,18 @@
         {
           "command": "herdr.terminal.openOutput",
           "when": "herdr.terminalActive"
+        },
+        {
+          "command": "herdr.terminal.reviewChanges",
+          "when": "herdr.terminalActive"
         }
       ],
       "webview/context": [
+        {
+          "command": "herdr.spaceTasks",
+          "when": "config.herdr.tasksEnabled && webviewId == herdr.spaces && webviewSection =~ /^space/",
+          "group": "1_space@3"
+        },
         {
           "command": "herdr.switchSpace",
           "when": "webviewId == herdr.spaces && webviewSection =~ /^space/",
@@ -416,6 +509,11 @@
           "command": "herdr.terminal.openOutput",
           "when": "herdr.terminalActive",
           "group": "0_herdr@2"
+        },
+        {
+          "command": "herdr.terminal.reviewChanges",
+          "when": "herdr.terminalActive",
+          "group": "0_herdr@3"
         }
       ],
       "terminal/title/context": [
@@ -428,12 +526,49 @@
           "command": "herdr.terminal.openOutput",
           "when": "herdr.terminalActive",
           "group": "0_herdr@2"
+        },
+        {
+          "command": "herdr.terminal.reviewChanges",
+          "when": "herdr.terminalActive",
+          "group": "0_herdr@3"
         }
       ]
     },
     "configuration": {
-      "title": "Herdr Cockpit",
+      "title": "Herdr Handlr",
       "properties": {
+        "herdr.tasksEnabled": {
+          "type": "boolean",
+          "default": false,
+          "description": "Show the Tasks view and install the herdr-tasks helper when needed.",
+          "scope": "machine"
+        },
+        "herdr.tasksBinaryPath": {
+          "type": "string",
+          "default": "",
+          "description": "Absolute path to htask. Leave empty to look in ~/.local/bin and on PATH.",
+          "scope": "machine"
+        },
+        "herdr.backend": {
+          "type": "string",
+          "enum": ["herdr", "herdr-core"],
+          "enumDescriptions": ["Connect to the legacy Herdr server.", "Connect to the local herdr-core server."],
+          "default": "herdr",
+          "description": "Select the Herdr server. Reload the window to apply a change.",
+          "scope": "machine"
+        },
+        "herdr.coreBinaryPath": {
+          "type": "string",
+          "default": "",
+          "description": "Path to the herdr-core binary. Leave empty to detect herdr-core or hc in common install locations and on PATH.",
+          "scope": "machine"
+        },
+        "herdr.coreSocketPath": {
+          "type": "string",
+          "default": "",
+          "description": "Socket path for herdr-core. Leave empty to use HC_SOCKET or the default socket for HC_SESSION. Reload the window to apply a change.",
+          "scope": "machine"
+        },
         "herdr.binaryPath": {
           "type": "string",
           "default": "",
@@ -455,11 +590,11 @@
           ],
           "default": "ask",
           "enumDescriptions": [
-            "Ask once when the Cockpit window opens and Herdr isn't running, then remember the answer.",
-            "Start Herdr in the background whenever the Cockpit window opens and it isn't running.",
+            "Ask once when the Handlr window opens and Herdr isn't running, then remember the answer.",
+            "Start Herdr in the background whenever the Handlr window opens and it isn't running.",
             "Never start Herdr automatically (the sidebar still offers a Start Herdr button)."
           ],
-          "description": "Whether the Herdr Cockpit window starts the Herdr server (in the background) when it isn't running."
+          "description": "Whether the Herdr Handlr window starts the Herdr server (in the background) when it isn't running."
         },
         "herdr.offerHubOnStartup": {
           "type": "string",
@@ -474,12 +609,12 @@
             "Ask in every window that isn't the hub (the hub then opens in a new window).",
             "Never ask."
           ],
-          "description": "When a window opens, offer to open Herdr Cockpit (only when Herdr is installed and no Cockpit window is open)."
+          "description": "When a window opens, offer to open Herdr Handlr (only when Herdr is installed and no Handlr window is open)."
         },
         "herdr.followMode": {
           "type": "boolean",
           "default": true,
-          "description": "When you switch spaces in Herdr (e.g. in your Mac terminal), this window follows. Only active in a Cockpit window or after you've switched a space from VS Code."
+          "description": "When you switch spaces in Herdr (e.g. in your Mac terminal), this window follows. Only active in a Handlr window or after you've switched a space from VS Code."
         },
         "herdr.terminalLocation": {
           "type": "string",
@@ -546,7 +681,7 @@
         "herdr.notifyOnTakeover": {
           "type": "boolean",
           "default": true,
-          "description": "Notify when another client (a Cockpit window in another editor, or `herdr attach`) takes over a pane this window shows. The tab keeps showing the pane read-only; type in it to take it back."
+          "description": "Notify when another client (a Handlr window in another editor, or `herdr attach`) takes over a pane this window shows. The tab keeps showing the pane read-only; type in it to take it back."
         },
         "herdr.agents": {
           "type": "array",
@@ -557,15 +692,21 @@
             "claude",
             "codex",
             "kiro",
-            "cursor"
+            "cursor",
+            "mcode"
           ],
-          "description": "Agents offered first when creating a tab or space (Herdr agent kinds, e.g. claude, codex, kiro, cursor, gemini, copilot, opencode, amp). The rest are under \"More agents…\"."
+          "description": "Agents offered first when creating a tab or space (Herdr agent kinds, e.g. claude, codex, kiro, cursor, gemini, copilot, opencode, amp, and mcode for MiniMax Code, which Herdr doesn't know). The rest are under \"More agents…\"."
         },
         "herdr.kiroMonthlyCredits": {
           "type": "number",
           "default": 0,
           "minimum": 0,
           "description": "Your Kiro plan's monthly credit allowance (Kiro shows it in /usage). Kiro doesn't expose it to other tools, so enter it here to see a usage bar in the sidebar. 0 = unknown."
+        },
+        "herdr.minimaxUsage": {
+          "type": "boolean",
+          "default": false,
+          "description": "Show MiniMax Code's plan usage (how much of the 5-hour and weekly quota is left). MiniMax keeps those numbers on its servers, so Handlr reads the access token the MiniMax Code CLI logged in with (~/.minimax) and asks MiniMax's own API for them, the same way the CLI's /status does. Nothing else is sent, no token is stored, and the setting is off by default."
         },
         "herdr.showShellPanes": {
           "type": "boolean",
@@ -575,7 +716,7 @@
         "herdr.hubWindow": {
           "type": "boolean",
           "default": false,
-          "description": "Marks this window as the Herdr Cockpit window (set automatically by 'Set Up Cockpit Window')."
+          "description": "Marks this window as the Herdr Handlr window (set automatically by 'Set Up Handlr Window')."
         },
         "herdr.spaceOrder": {
           "type": "string",
@@ -589,6 +730,19 @@
           ],
           "default": "activity",
           "description": "How the sidebar orders spaces."
+        },
+        "herdr.usageDisplay": {
+          "type": "string",
+          "enum": [
+            "remaining",
+            "used"
+          ],
+          "enumDescriptions": [
+            "How much of each plan window is left (MiniMax's own way of reading it).",
+            "How much of each plan window you've used."
+          ],
+          "default": "remaining",
+          "description": "What the Usage bars in the sidebar show. The colours always follow how much you've used: blue below 60%, orange from 60%, red from 85% - so a model that has maxed out is red either way."
         }
       }
     },
@@ -632,6 +786,14 @@
           }
         },
         {
+          "id": "herdr.agent.minimax",
+          "title": "Herdr: MiniMax",
+          "icon": {
+            "light": "media/agent-logos/minimax-color.svg",
+            "dark": "media/agent-logos/minimax-color.svg"
+          }
+        },
+        {
           "id": "herdr.agent.other",
           "title": "Herdr: Other Agent…",
           "icon": "hubot"
@@ -641,7 +803,7 @@
     "walkthroughs": [
       {
         "id": "getStarted",
-        "title": "Get started with Herdr Cockpit",
+        "title": "Get started with Herdr Handlr",
         "description": "Bring your Herdr spaces, agents and shells into this window.",
         "steps": [
           {
@@ -657,8 +819,8 @@
           },
           {
             "id": "hub",
-            "title": "Open the Cockpit window",
-            "description": "A dedicated window whose first folder never changes, so switching spaces never restarts extensions.\n[Set Up Cockpit Window](command:herdr.setupHub)",
+            "title": "Open the Handlr window",
+            "description": "A dedicated window whose first folder never changes, so switching spaces never restarts extensions.\n[Set Up Handlr Window](command:herdr.setupHub)",
             "media": {
               "markdown": "media/walkthrough/hub.md"
             },
@@ -719,7 +881,7 @@
         "mac": "cmd+f",
         "command": "workbench.action.terminal.sendSequence",
         "args": {
-          "text": "\u001b]777;herdr-cockpit;find\u0007"
+          "text": "\u001b]777;herdr-handlr;find\u0007"
         },
         "when": "terminalFocus && herdr.terminalActive"
       },
@@ -728,7 +890,7 @@
         "mac": "cmd+g",
         "command": "workbench.action.terminal.sendSequence",
         "args": {
-          "text": "\u001b]777;herdr-cockpit;find-next\u0007"
+          "text": "\u001b]777;herdr-handlr;find-next\u0007"
         },
         "when": "terminalFocus && herdr.terminalActive"
       },
@@ -737,7 +899,7 @@
         "mac": "shift+cmd+g",
         "command": "workbench.action.terminal.sendSequence",
         "args": {
-          "text": "\u001b]777;herdr-cockpit;find-previous\u0007"
+          "text": "\u001b]777;herdr-handlr;find-previous\u0007"
         },
         "when": "terminalFocus && herdr.terminalActive"
       },
@@ -745,7 +907,7 @@
         "key": "shift+pageup",
         "command": "workbench.action.terminal.sendSequence",
         "args": {
-          "text": "\u001b]777;herdr-cockpit;page-up\u0007"
+          "text": "\u001b]777;herdr-handlr;page-up\u0007"
         },
         "when": "terminalFocus && herdr.terminalActive"
       },
@@ -753,7 +915,7 @@
         "key": "shift+pagedown",
         "command": "workbench.action.terminal.sendSequence",
         "args": {
-          "text": "\u001b]777;herdr-cockpit;page-down\u0007"
+          "text": "\u001b]777;herdr-handlr;page-down\u0007"
         },
         "when": "terminalFocus && herdr.terminalActive"
       },
@@ -762,7 +924,7 @@
         "mac": "cmd+home",
         "command": "workbench.action.terminal.sendSequence",
         "args": {
-          "text": "\u001b]777;herdr-cockpit;top\u0007"
+          "text": "\u001b]777;herdr-handlr;top\u0007"
         },
         "when": "terminalFocus && herdr.terminalActive"
       },
@@ -771,7 +933,7 @@
         "mac": "cmd+end",
         "command": "workbench.action.terminal.sendSequence",
         "args": {
-          "text": "\u001b]777;herdr-cockpit;bottom\u0007"
+          "text": "\u001b]777;herdr-handlr;bottom\u0007"
         },
         "when": "terminalFocus && herdr.terminalActive"
       }
@@ -784,9 +946,9 @@
     "gen:icons": "node scripts/gen-agent-icons.mjs",
     "codicons": "node scripts/copy-codicons.mjs",
     "pretest": "tsc -p .",
-    "test": "node out/test/mockTest.js && node out/test/viewTest.js && node out/test/usageTest.js && node out/test/connectionTest.js && node out/test/hubTest.js && node out/test/pluginTest.js && node out/test/streamTest.js && node out/test/findTest.js && node out/test/gitTest.js",
+    "test": "node out/test/mockTest.js && node out/test/viewTest.js && node out/test/usageTest.js && node out/test/panelTest.js && node out/test/connectionTest.js && node out/test/hubTest.js && node out/test/pluginTest.js && node out/test/streamTest.js && node out/test/findTest.js && node out/test/gitTest.js && node out/test/worktreeTest.js && node out/test/reviewTest.js",
     "package": "npm run codicons && tsc -p . && vsce package",
-    "install-local": "npm run package && code --install-extension herdr-cockpit-$npm_package_version.vsix --force",
+    "install-local": "npm run package && code --install-extension herdr-handlr-$npm_package_version.vsix --force",
     "lint": "eslint --no-warn-ignored src media/*.js scripts",
     "test:vscode": "npm run compile && node out/test/vscode/run.js"
   },
@@ -806,7 +968,7 @@
   "capabilities": {
     "untrustedWorkspaces": {
       "supported": "limited",
-      "description": "In untrusted windows the sidebar doesn't run git, and workspace settings can't mark the window as the Herdr Cockpit window.",
+      "description": "In untrusted windows the sidebar doesn't run git, and workspace settings can't mark the window as the Herdr Handlr window.",
       "restrictedConfigurations": [
         "herdr.hubWindow"
       ]

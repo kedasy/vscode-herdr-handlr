@@ -2,7 +2,10 @@
 // socket API; every create defaults to focus:false so Herdr's own view (e.g. in your terminal)
 // doesn't jump. No vscode imports (tested against the mock server).
 
+import * as os from 'os';
+import * as path from 'path';
 import type { HerdrClient } from './herdrClient';
+import { findTool } from './tools';
 import type {
   AgentInfo,
   AgentStartedResult,
@@ -48,6 +51,42 @@ export const AGENT_KINDS: Record<string, string> = {
   muse: 'Muse',
 };
 
+/**
+ * Agents Herdr doesn't know: herdr 0.9.5 has no MiniMax Code, so `agent start --kind` would refuse
+ * it. The extension starts the command itself instead (in the pane, or as the program of a
+ * herdr-core terminal). Key: the command; value: the display name.
+ */
+export const COMMAND_AGENTS: Record<string, string> = {
+  mcode: 'MiniMax',
+};
+
+/** Every agent the extension can offer: the kinds Herdr starts, and the commands it starts itself. */
+export const ALL_AGENT_KINDS: Record<string, string> = { ...AGENT_KINDS, ...COMMAND_AGENTS };
+
+/** True when Herdr can't start the kind itself, so the extension runs the command in the pane. */
+export const isCommandAgent = (kind: string) => Object.hasOwn(COMMAND_AGENTS, kind.toLowerCase());
+
+/** Folders an agent's own installer uses, next to the usual ones (tools.ts). */
+const COMMAND_DIRS: Record<string, (home: string) => string[]> = {
+  // MiniMax Code's installer puts the CLI in ~/.minimax-code/bin.
+  mcode: (home) => [path.join(home, '.minimax-code', 'bin')],
+};
+
+/** How to install an agent the extension can install (shown when it isn't on this machine). */
+export const COMMAND_INSTALL: Record<string, string> = {
+  mcode: 'curl -fsSL https://filecdn.minimax.chat/public/install.sh | bash',
+};
+
+/**
+ * The absolute path of a command agent's binary, or undefined when it isn't installed.
+ * findTool() falls back to the bare name (meaning "look it up on PATH"), which isn't a path.
+ */
+export function commandPath(kind: string, home = os.homedir()): string | undefined {
+  const dirs = COMMAND_DIRS[kind.toLowerCase()]?.(home) ?? [];
+  const found = findTool(kind, dirs.map((d) => path.join(d, kind)), home);
+  return found.includes(path.sep) ? found : undefined;
+}
+
 /** Herdr's rule for agent names (they double as CLI targets): lowercase, digits, - and _. */
 export const AGENT_NAME = /^[a-z][a-z0-9_-]{0,31}$/;
 
@@ -71,7 +110,7 @@ export function agentName(kind: string, taken: Iterable<string>): string {
 }
 
 /** "claude" -> "Claude"; unknown kinds are title-cased. */
-export const agentTitle = (kind: string) => AGENT_KINDS[kind.toLowerCase()] ?? kind.charAt(0).toUpperCase() + kind.slice(1);
+export const agentTitle = (kind: string) => ALL_AGENT_KINDS[kind.toLowerCase()] ?? kind.charAt(0).toUpperCase() + kind.slice(1);
 
 /** How long to wait for an agent to be ready (Herdr's default is 30s, max 300s). */
 const AGENT_START_TIMEOUT_MS = 60_000;
@@ -91,13 +130,13 @@ export class HerdrActions {
   constructor(private client: Requester) {}
 
   /** New tab in a space (a fresh shell in `cwd`, or the space's default directory). */
-  async createTab(params: TabCreateParams): Promise<Created> {
+  async createTab(params: TabCreateParams & { kind?: string }): Promise<Created> {
     const r = await this.client.request<TabCreatedResult>('tab.create', { focus: false, ...params });
     return { tab: r.tab, pane: r.root_pane };
   }
 
   /** New space (workspace) rooted at `cwd`. */
-  async createSpace(params: WorkspaceCreateParams): Promise<Created & { workspace: WorkspaceInfo }> {
+  async createSpace(params: WorkspaceCreateParams & { kind?: string }): Promise<Created & { workspace: WorkspaceInfo }> {
     const r = await this.client.request<WorkspaceCreatedResult>('workspace.create', { focus: false, ...params });
     return { workspace: r.workspace, tab: r.tab, pane: r.root_pane };
   }
@@ -137,6 +176,15 @@ export class HerdrActions {
     }
   }
 
+  /**
+   * Types a command in the pane and presses Enter. For agents Herdr doesn't know: it has no
+   * `agent start --kind` for them, so the extension runs the command in the pane's shell.
+   * Verified on herdr 0.9.5: `pane.send_input` with keys ["enter"] submits the line.
+   */
+  async runCommand(paneId: string, command: string): Promise<void> {
+    await this.client.request('pane.send_input', { pane_id: paneId, text: command, keys: ['enter'] });
+  }
+
   renameSpace(workspaceId: string, label: string) {
     return this.client.request('workspace.rename', { workspace_id: workspaceId, label });
   }
@@ -156,7 +204,7 @@ export class HerdrActions {
   }
 
   /** Split a pane: a new shell next to it in the same Herdr tab. */
-  async splitPane(params: PaneSplitParams): Promise<PaneInfo> {
+  async splitPane(params: PaneSplitParams & { kind?: string }): Promise<PaneInfo> {
     const r = await this.client.request<PaneInfoResult>('pane.split', { focus: false, ...params });
     return r.pane;
   }

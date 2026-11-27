@@ -1,4 +1,4 @@
-// Runs inside the test editor started by run.ts: the Cockpit window, against the throwaway hb-vsc Herdr session.
+// Runs inside the test editor started by run.ts: the Handlr window, against the throwaway hb-vsc Herdr session.
 import * as assert from 'assert';
 import { execFileSync, spawn } from 'child_process';
 import * as fs from 'fs';
@@ -11,7 +11,7 @@ const SESSION = process.env.HERDR_HUB_TEST_SESSION ?? '';
 const [S1, S2] = (process.env.HERDR_HUB_TEST_SPACES ?? '').split(',');
 const BIN = process.env.HERDR_BIN ?? 'herdr';
 
-// The editor runs with a temporary HOME (its Cockpit window); the herdr CLI needs the real one to find the session.
+// The editor runs with a temporary HOME (its Handlr window); the herdr CLI needs the real one to find the session.
 const herdr = (...args: string[]) =>
   JSON.parse(execFileSync(BIN, args, { env: { ...process.env, HOME: process.env.HERDR_HUB_TEST_REAL_HOME, HERDR_SESSION: SESSION }, encoding: 'utf8' }));
 const panesOf = (ws: string): string[] =>
@@ -32,10 +32,10 @@ async function until(what: string, ok: () => boolean | Promise<boolean>, ms = 15
   }
   throw new Error(`timed out waiting for: ${what}`);
 }
-const hubStatus = () => JSON.parse(fs.readFileSync(path.join(os.homedir(), '.herdr-cockpit', 'status', `${vscode.env.uriScheme}.json`), 'utf8'));
-/** Herdr Cockpit's tabs: drawn by the extension (a pty), never a shell process. */
+const hubStatus = () => JSON.parse(fs.readFileSync(path.join(os.homedir(), '.herdr-handlr', 'status', `${vscode.env.uriScheme}.json`), 'utf8'));
+/** Herdr Handlr's tabs: drawn by the extension (a pty), never a shell process. */
 const ours = () => vscode.window.terminals.filter((t) => 'pty' in (t.creationOptions as object));
-const step = (s: string) => console.log(`[herdr-cockpit test] ${s}`);
+const step = (s: string) => console.log(`[herdr-handlr test] ${s}`);
 
 export async function run(): Promise<void> {
   try {
@@ -62,8 +62,8 @@ export async function run(): Promise<void> {
 }
 
 async function steps(): Promise<void> {
-  await vscode.extensions.getExtension('sriharirao.herdr-cockpit')!.activate();
-  assert.strictEqual(vscode.workspace.workspaceFile?.fsPath, path.join(os.homedir(), '.herdr-cockpit', 'herdr-cockpit.code-workspace'), 'runs in the Cockpit window');
+  await vscode.extensions.getExtension('kedasy.herdr-handlr')!.activate();
+  assert.strictEqual(vscode.workspace.workspaceFile?.fsPath, path.join(os.homedir(), '.herdr-handlr', 'herdr-handlr.code-workspace'), 'runs in the Handlr window');
   await until('connected to Herdr', () => hubStatus().connected === true);
   step('connected');
 
@@ -152,7 +152,7 @@ async function steps(): Promise<void> {
 
   // 3a'. Find: ⌘F's keybinding runs sendSequence with the tab's private sequence. It searches the whole history in
   //      Herdr and scrolls Herdr's view to each match.
-  const seq = (a: string) => `\x1b]777;herdr-cockpit;${a}\x07`;
+  const seq = (a: string) => `\x1b]777;herdr-handlr;${a}\x07`;
   const pid: string = pty.paneId;
   const scrollOf = () => pane(pid)?.scroll ?? {};
   plus.show();
@@ -256,13 +256,13 @@ async function steps(): Promise<void> {
   step('switching spaces only detached');
 
   // 5b. Another client takes the pane over: the tab keeps showing it read-only and says who has it (from the
-  // claim that client's Cockpit window wrote), and typing in it takes control back.
+  // claim that client's Handlr window wrote), and typing in it takes control back.
   const s2tab = ours()[0];
   const s2pane = panesOf(S2)[0];
   const s2pty: any = (s2tab.creationOptions as vscode.ExtensionTerminalOptions).pty;
   const realEnv = { ...process.env, HOME: process.env.HERDR_HUB_TEST_REAL_HOME, HERDR_SESSION: SESSION };
   const kiro = spawn('sleep', ['120']); // stands in for Kiro's extension host
-  // Like a Cockpit window: the claim first, then take the pane.
+  // Like a Handlr window: the claim first, then take the pane.
   writeClaim(vscode.workspace.getConfiguration('herdr').get<string>('socketPath')!, s2pane, { editor: 'Kiro', scheme: 'kiro', pid: kiro.pid!, at: Date.now() });
   const other = spawn(BIN, ['terminal', 'session', 'control', s2pane, '--takeover', '--cols', '80', '--rows', '24'], { env: realEnv });
   let otherOut = '';
@@ -291,7 +291,7 @@ async function steps(): Promise<void> {
     kiro.kill();
   }
 
-  // (For 7: another editor's Cockpit window has S1's first pane. Closing S2's last pane below makes Herdr focus S1,
+  // (For 7: another editor's Handlr window has S1's first pane. Closing S2's last pane below makes Herdr focus S1,
   // which this window follows, so the claim must exist first.)
   const [p1, p2] = panesOf(S1);
   const kiro2 = spawn('sleep', ['120']);
@@ -304,7 +304,7 @@ async function steps(): Promise<void> {
   assert.strictEqual(panesOf(S1).length, 2, 'other spaces untouched');
   step('a pane closed in Herdr closed its tab');
 
-  // 7. Following a space switch made in Herdr, a pane another editor's Cockpit window has stays with it: shown
+  // 7. Following a space switch made in Herdr, a pane another editor's Handlr window has stays with it: shown
   // read-only here. The space's other panes are taken as usual.
   try {
     execFileSync(BIN, ['workspace', 'focus', S1], { env: realEnv });

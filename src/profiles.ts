@@ -4,12 +4,12 @@
 // tab: VS Code puts an editor-area split in a new group beside the current one (verified in VS Code 1.140's
 // source: a split with a contributed default profile opens it at SIDE_GROUP). A split becomes a Herdr pane
 // split (same Herdr tab); anything else a new Herdr tab. Panel splits (splitActiveTerminal) can't be told
-// apart, so they make new tabs. In the Cockpit window "Herdr Shell" is the default profile, so a plain "+" does
+// apart, so they make new tabs. In the Handlr window "Herdr Shell" is the default profile, so a plain "+" does
 // this; elsewhere the profiles are in the dropdown.
 import * as vscode from 'vscode';
 import * as path from 'path';
-import { agentTitle } from './herdrActions';
-import { ManageDeps, pickAgent, startAgent } from './manage';
+import { agentTitle, isCommandAgent } from './herdrActions';
+import { ensureCommandAgent, ManageDeps, pickAgent, startAgent } from './manage';
 import type { Space } from './model';
 import type { HerdrPty } from './builtinTerminal';
 
@@ -21,6 +21,7 @@ const PROFILES: { id: string; kind?: string; pick?: boolean }[] = [
   { id: 'herdr.agent.codex', kind: 'codex' },
   { id: 'herdr.agent.kiro', kind: 'kiro' },
   { id: 'herdr.agent.cursor', kind: 'cursor' },
+  { id: 'herdr.agent.minimax', kind: 'mcode' },
   { id: 'herdr.agent.other', pick: true },
 ];
 
@@ -61,6 +62,13 @@ export function registerProfiles(deps: ProfileDeps): vscode.Disposable {
   const provide = async (p: (typeof PROFILES)[number]): Promise<vscode.TerminalProfile> => {
     const kind = p.pick ? await pickAgent(deps, 'New agent tab') : p.kind;
     if (p.pick && !kind) return localShell();
+    // An agent Herdr doesn't know (no MiniMax Code in herdr 0.9.5) runs as a command in the pane:
+    // check it is installed before the tab opens.
+    let command: string | undefined;
+    if (kind && isCommandAgent(kind)) {
+      command = await ensureCommandAgent(deps, kind);
+      if (!command) return localShell();
+    }
     const space = await deps.targetSpace();
     if (!space) return fallback("isn't running, or no space was chosen.");
     // The tab being split, if this turns out to be a split: the active Herdr tab of the same space.
@@ -76,11 +84,11 @@ export function registerProfiles(deps: ProfileDeps): vscode.Disposable {
       let name: string;
       try {
         if (split) {
-          const pane = await deps.actions.splitPane({ target_pane_id: splitOf, direction: 'right', cwd: space.cwd });
+          const pane = await deps.actions.splitPane({ target_pane_id: splitOf, direction: 'right', cwd: space.cwd, ...(deps.core && kind && { kind }) });
           paneId = pane.pane_id;
           name = kind ? agentTitle(kind) : (pane.label ?? title);
         } else {
-          const { tab, pane } = await deps.actions.createTab({ workspace_id: space.id, cwd: space.cwd, label: kind ? agentTitle(kind) : undefined });
+          const { tab, pane } = await deps.actions.createTab({ workspace_id: space.id, cwd: space.cwd, label: kind ? agentTitle(kind) : undefined, ...(deps.core && kind && { kind }) });
           paneId = pane.pane_id;
           // Same name the sidebar will show for this pane (see paneName()).
           name = kind ? agentTitle(kind) : /^\d+$/.test(tab.label) ? `Tab ${tab.label}` : tab.label;
@@ -97,7 +105,7 @@ export function registerProfiles(deps: ProfileDeps): vscode.Disposable {
       }
       opened.delete(pty);
       if (term) deps.adopt(paneId, space.id, term, pty, name);
-      if (kind) startAgent(deps, paneId, kind, space.label);
+      if (kind && !deps.core) startAgent(deps, paneId, kind, space.label, command);
       return paneId;
     });
     // No shell process in the tab, so extensions that type into new terminals (Python Environments'

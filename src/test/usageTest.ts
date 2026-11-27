@@ -5,7 +5,7 @@ import { execFileSync } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { claudeCaptureFile, claudeStatusLineScript, codexLiveUsage, currentBlock, legacyClaudeCaptureFile, readUsage } from '../usage';
+import { claudeCaptureFile, claudeStatusLineScript, codexLiveUsage, currentBlock, legacyClaudeCaptureFiles, LiveUsage, minimaxPlanUsage, minimaxUsage, parseMiniMaxRemains, readUsage } from '../usage';
 
 const home = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-usage-'));
 const put = (rel: string, body: string) => {
@@ -37,7 +37,7 @@ put('.claude/projects/-p/s1.jsonl', [
   JSON.stringify({ type: 'user', timestamp: iso(now - H), message: { content: 'hi' } }),
   msg(now - 30 * 60_000, 'm2', 200, 100),
 ].join('\n'));
-put('.herdr-cockpit/claude-usage.json', JSON.stringify({ rate_limits: { five_hour: { used_percentage: 42.5, resets_at: sec(now + 2 * H) }, seven_day: { used_percentage: 11, resets_at: sec(now + 50 * H) } } }));
+put('.herdr-handlr/claude-usage.json', JSON.stringify({ rate_limits: { five_hour: { used_percentage: 42.5, resets_at: sec(now + 2 * H) }, seven_day: { used_percentage: 11, resets_at: sec(now + 50 * H) } } }));
 
 // Kiro: credits today, earlier this month, and last month (ignored).
 const local = (d: number, h: number) => new Date(2026, 9, d, h).getTime();
@@ -77,8 +77,8 @@ put('.kiro/sessions/cli/a.json', JSON.stringify({ session_state: { conversation_
   );
   console.log('✓ kiro credits today / this month');
 
-  // A status line set up before the rename (Herdr Hub) still writes ~/.herdr-hub/claude-usage.json: read the newer one.
-  const legacy = legacyClaudeCaptureFile(home);
+  // A status line set up before the renames (Herdr Hub, Herdr Cockpit) still writes its capture there: read the newer one.
+  const legacy = legacyClaudeCaptureFiles(home)[0];
   fs.mkdirSync(path.dirname(legacy), { recursive: true });
   fs.writeFileSync(legacy, JSON.stringify({ rate_limits: { five_hour: { used_percentage: 77, resets_at: sec(now + H) } } }));
   const later = new Date(Date.now() + 60_000);
@@ -128,6 +128,98 @@ require('readline').createInterface({ input: process.stdin }).on('line', (l) => 
   assert.deepStrictEqual([lu?.live, lu?.plan, lu?.windows.map((w) => [w.label, w.usedPercent])], [true, 'team', [['5h', 12], ['7d', 40]]]);
   assert.strictEqual(await codexLiveUsage(path.join(home, 'missing-codex'), 2000), undefined, 'no Codex: undefined, no throw');
   console.log('✓ live Codex limits via app-server protocol');
+
+  // MiniMax Code: the plan's remaining quota comes from MiniMax's API, with the CLI's own token.
+  const remains = {
+    model_remains: [{
+      model_name: 'general',
+      start_time: now - H, end_time: now + 4 * H, remains_time: 4 * H,
+      current_interval_status: 1, current_interval_remaining_percent: 90,
+      current_interval_total_count: 0, current_interval_usage_count: 0,
+      weekly_start_time: now - 2 * 24 * H, weekly_end_time: now + 5 * 24 * H, weekly_remains_time: 5 * 24 * H,
+      current_weekly_status: 1, current_weekly_remaining_percent: 4,
+      current_weekly_total_count: 0, current_weekly_usage_count: 0,
+    }],
+    base_resp: { status_code: 0, status_msg: 'success' },
+  };
+  const mm = parseMiniMaxRemains(remains, now)!;
+  assert.deepStrictEqual(mm.windows.map((w) => [w.label, w.usedPercent, w.resetsAt]), [['5h', 10, now + 4 * H], ['7d', 96, now + 5 * 24 * H]],
+    'MiniMax reports what is left; the sidebar shows what was used, like every other agent');
+  assert.deepStrictEqual([mm.id, mm.name, mm.live], ['mcode', 'MiniMax', true]);
+  const unlimited = parseMiniMaxRemains({ model_remains: [{ model_name: 'general', current_interval_status: 3, current_weekly_status: 3 }] }, now)!;
+  assert.deepStrictEqual(unlimited.windows.map((w) => w.unlimited), [true, true]);
+  assert.strictEqual(parseMiniMaxRemains({ model_remains: [] }, now), undefined, 'no plan: no usage');
+
+  // The request: the CLI's own access token, and nothing else from that file.
+  const mmHome = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-mm-'));
+  const authFile = path.join(mmHome, '.minimax', 'auth', 'prod', 'en', 'mcode-public', 'auth.json');
+  fs.mkdirSync(path.dirname(authFile), { recursive: true });
+  fs.writeFileSync(authFile, JSON.stringify({ records: { 'x': { accessToken: 'tok-123', refreshToken: 'refresh-456', clientId: 'cid' } } }));
+  let asked = '';
+  const fakeFetch = (async (url: string, opts: any) => {
+    asked = `${url} ${opts?.headers?.Authorization}`;
+    return { ok: true, json: async () => remains } as any;
+  }) as unknown as typeof fetch;
+  const mmUsage = await minimaxUsage(mmHome, now, fakeFetch);
+  assert.strictEqual(mmUsage?.windows[0].usedPercent, 10);
+  assert.ok(asked.startsWith('https://platform.minimax.io/v1/api/openplatform/coding_plan/remains'), asked);
+  assert.ok(asked.endsWith('Bearer tok-123'), 'the token is the CLI\'s own');
+  assert.ok(!asked.includes('refresh-456'), 'the refresh token is never used');
+  assert.strictEqual(await minimaxUsage(fs.mkdtempSync(path.join(os.tmpdir(), 'hb-mm-none-')), now, fakeFetch), undefined, 'not logged in: no usage');
+  fs.rmSync(mmHome, { recursive: true, force: true });
+  console.log('✓ minimax plan usage (remaining 5h / 7d, from the API)');
+
+  // When MiniMax doesn't answer, the sidebar says why instead of dropping it from the list.
+  const mmHome2 = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-mm-err-'));
+  const authFile2 = path.join(mmHome2, '.minimax', 'auth', 'prod', 'en', 'mcode-public', 'auth.json');
+  fs.mkdirSync(path.dirname(authFile2), { recursive: true });
+  fs.writeFileSync(authFile2, JSON.stringify({ records: { x: { accessToken: 'tok-123' } } }));
+  const unauthorized = (async () => ({ ok: false, status: 401, json: async () => ({}) })) as unknown as typeof fetch;
+  const rejected = await minimaxPlanUsage(mmHome2, now, unauthorized);
+  assert.strictEqual(rejected.usage, undefined, 'no numbers when MiniMax rejects the token');
+  assert.ok(/rejected/i.test(rejected.error ?? ''), rejected.error);
+  const offline = (async () => {
+    throw new Error('network down');
+  }) as unknown as typeof fetch;
+  assert.ok(/could not be reached/i.test((await minimaxPlanUsage(mmHome2, now, offline)).error ?? ''), 'the network error is reported');
+  assert.ok(
+    /not logged in/i.test((await minimaxPlanUsage(fs.mkdtempSync(path.join(os.tmpdir(), 'hb-mm-no-')), now, fakeFetch)).error ?? ''),
+    'not logged in is reported',
+  );
+  // An expired token is the usual reason: the CLI refreshes it when you use MiniMax Code.
+  fs.writeFileSync(authFile2, JSON.stringify({ records: { x: { accessToken: 'tok-123', expiresAtMs: Date.now() - 1000 } } }));
+  assert.ok(/expired/i.test((await minimaxPlanUsage(mmHome2, now, fakeFetch)).error ?? ''), 'an expired token is reported');
+  fs.rmSync(mmHome2, { recursive: true, force: true });
+  console.log('✓ minimax failures say why (expired token, rejected, offline, not logged in)');
+
+  // The live numbers live between polls: the last good ones stay when a refresh fails.
+  let calls = 0;
+  const liveCache = new LiveUsage(async () => {
+    calls++;
+    if (calls === 1) return { id: 'mcode', name: 'MiniMax', windows: [{ label: '5h', usedPercent: 10 }], live: true, asOf: 1 };
+    throw new Error('MiniMax did not answer');
+  });
+  const first = await liveCache.refresh();
+  assert.strictEqual(first?.live, true, 'the first fetch is live');
+  await liveCache.refresh(true); // forced: the fetch fails
+  assert.strictEqual(liveCache.current?.live, false, 'the numbers stay, but they are stale');
+  assert.strictEqual(liveCache.current?.windows[0].usedPercent, 10, 'the last good numbers are kept');
+  assert.strictEqual(liveCache.lastError, 'MiniMax did not answer', 'the reason is kept');
+  const dropped = new LiveUsage(async () => undefined, 5 * 60_000, 5 * 60_000, false);
+  await dropped.refresh();
+  assert.strictEqual(dropped.current, undefined, 'a provider with a local fallback drops its live numbers');
+  // A failed refresh is retried sooner than a good one.
+  let tries = 0;
+  const retry = new LiveUsage(async () => {
+    tries++;
+    if (tries === 1) return { id: 'mcode', name: 'MiniMax', windows: [{ label: '5h', usedPercent: 10 }], live: true };
+    throw new Error('nope');
+  }, 60 * 60_000, 0);
+  await retry.refresh();
+  await retry.refresh(true); // forced: this one fails
+  await retry.refresh(); // a failure is retried at once (retryMs 0 here)
+  assert.strictEqual(tries, 3, 'a failed refresh is retried sooner than a good one');
+  console.log('✓ live usage keeps the last good numbers when a refresh fails');
 
   fs.rmSync(home, { recursive: true, force: true });
   console.log('\nusage tests passed');

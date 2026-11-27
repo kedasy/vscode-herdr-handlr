@@ -207,7 +207,7 @@
       g.modified ? `<span class="g-modified">${icon('circle-filled')}${g.modified} modified</span>` : '',
       g.untracked ? `<span class="g-new">${icon('add')}${g.untracked} new</span>` : '',
     ].join('');
-    return `${branch}${sync}<button class="m changes" data-act="review" title="Review uncommitted changes (HEAD ↔ working tree)">${parts}<span class="review">${icon('diff')}Review</span></button>`;
+    return `${branch}${sync}<button class="m changes" data-act="review" title="Review changes in this space or in one of this session's worktrees (uncommitted changes, and a worktree's branch vs the main branch)">${parts}<span class="review">${icon('diff')}Review</span></button>`;
   }
 
   function spaceCard(/** @type {any} */ sp) {
@@ -239,25 +239,131 @@
   /** Provider plan ids as their own apps name them (Codex reports ChatGPT Business as "team"). */
   /** @type {Record<string, string>} */
   const PLAN_NAMES = { team: 'Business', pro: 'Pro', plus: 'Plus', enterprise: 'Enterprise', edu: 'Edu', free: 'Free' };
+  /** A bar's colour: the share used, blue below 60%, orange from 60%, red from 85%. */
   const level = (/** @type {number} */ pct) => (pct >= 85 ? 'high' : pct >= 60 ? 'warn' : 'ok');
+
+  /**
+   * What the bars show: `remaining` (what's left of the window) or `used` (how much of it you've
+   * used). The colour always follows the share used, so a model that has maxed out is red either way.
+   */
+  const showRemaining = () => state.usageDisplay !== 'used';
+  /** The share the bar shows. */
+  const shown = (/** @type {number} */ used) => (showRemaining() ? 100 - used : used);
 
   /** The number for the collapsed summary: the 5-hour window when there is one, else the first window. */
   function usageHeadline(/** @type {any} */ u) {
     const w = u.windows.find((/** @type {any} */ x) => x.label === '5h') ?? u.windows[0];
-    if (w) return { text: `${w.label} ${Math.round(w.usedPercent)}%`, level: level(w.usedPercent) };
+    if (w) return { text: `${w.label} ${Math.round(shown(w.usedPercent))}%`, level: level(w.usedPercent) };
     if (u.credits) return { text: `${u.credits.month.toFixed(1)} cr`, level: 'ok' };
     if (u.block) return { text: `${tokens(u.block.tokens)} tok`, level: 'ok' };
     return { text: '—', level: 'ok' };
   }
 
-  function meter(/** @type {any} */ w) {
-    const pct = Math.round(w.usedPercent);
+  // ---------- tooltips ----------
+  // The sidebar shows its own tooltips (a native `title` takes about a second to appear, and the
+  // delay is TIP_DELAY further down). These build what they say.
+  /** One line of a tooltip: what it is on the left, the number on the right. */
+  const tipRow = (/** @type {string} */ k, /** @type {string} */ v) =>
+    `<div class="tip-r"><span class="tip-k">${esc(k)}</span><span class="tip-v">${esc(v)}</span></div>`;
+  /**
+   * A dimmer line under a tooltip row. The text is escaped; `live` is markup the tooltip keeps
+   * current (a countdown), so it goes in as it is.
+   */
+  const tipNote = (/** @type {string} */ s, /** @type {string} */ live = '') =>
+    s || live ? `<div class="tip-s">${esc(s)}${live}</div>` : '';
+
+  /** A title as tooltip lines: the first line plain, the rest dimmer underneath. */
+  function tipText(/** @type {string} */ title) {
+    const lines = title.split('\n').map((l) => l.trim()).filter(Boolean);
+    if (!lines.length) return '';
+    if (lines.length === 1) return esc(lines[0]);
+    return `<div class="tip-title">${esc(lines[0])}</div>${lines.slice(1).map((l) => `<div class="tip-s">${esc(l)}</div>`).join('')}`;
+  }
+
+  /**
+   * Every `title` in the sidebar becomes the sidebar's own tooltip: the browser's take a second
+   * or more to show up. Elements with no text of their own keep their name as an `aria-label`,
+   * so nothing loses its label.
+   */
+  function retitle() {
+    for (const el of /** @type {NodeListOf<HTMLElement>} */ (app.querySelectorAll('[title]'))) {
+      const title = el.getAttribute('title') ?? '';
+      el.removeAttribute('title');
+      if (title && !el.getAttribute('data-tip')) el.setAttribute('data-tip', tipText(title));
+      if (title && !el.getAttribute('aria-label') && !el.textContent?.trim())
+        el.setAttribute('aria-label', title.replace(/\s+/g, ' ').trim());
+    }
+  }
+
+  /**
+   * A window's tooltip: the share the bars show first, then the other one, and when it resets.
+   * The wording follows the usage display setting, so it says the same thing as the bar.
+   */
+  function tipWindow(/** @type {any} */ w) {
+    const used = Math.round(w.usedPercent);
+    const left = Math.max(0, 100 - used);
+    const notes = [];
+    // The countdown is live markup: it isn't escaped with the text around it.
+    let live = '';
+    if (!w.unlimited) notes.push(showRemaining() ? `${used}% used` : `${left}% left`);
+    if (w.reset) notes.push('the window has already reset');
+    else if (w.resetsAt) {
+      notes.push('resets in ');
+      live = until(w.resetsAt);
+    }
+    const main = w.unlimited ? 'no limit' : showRemaining() ? `${left}% left` : `${used}% used`;
+    return tipRow(`${w.label} window`, main) + tipNote(notes.join(' · '), live);
+  }
+
+  /** What the session tokens are, and when they were counted. */
+  const blockTip = (/** @type {any} */ b) =>
+    `Tokens Claude Code used ${clock(b.startsAt)}–${clock(b.endsAt)} on this machine (input + output + cache writes). Cache reads: ${tokens(b.cacheRead)}.`;
+  /** Kiro's credits: how much of the allowance is gone. */
+  const creditsTip = (/** @type {any} */ c) => {
+    const fmt = (/** @type {number} */ n) => n.toLocaleString(undefined, { maximumFractionDigits: 2 });
+    return `Kiro CLI credits used on this machine: ${fmt(c.month)} this month, ${fmt(c.today)} today.${
+      c.limit ? ' Your allowance comes from the herdr.kiroMonthlyCredits setting.' : ''
+    }`;
+  };
+
+  /**
+   * A provider's tooltip: its plan, every window's share (the one the bars show first, then the
+   * other), the session's tokens or the month's credits, and where the numbers came from.
+   */
+  function usageTip(/** @type {any} */ u) {
+    const plan = u.plan ? PLAN_NAMES[u.plan] ?? u.plan.charAt(0).toUpperCase() + u.plan.slice(1) : '';
+    const rows = u.windows.map(tipWindow);
+    if (u.block) {
+      rows.push(tipRow('this session', `${tokens(u.block.tokens)} tokens`));
+      rows.push(tipNote(`the ${u.block.exact ? '' : 'estimated '}5-hour block, ${clock(u.block.startsAt)}–${clock(u.block.endsAt)} · cache reads ${tokens(u.block.cacheRead)}`));
+    }
+    if (u.credits) {
+      const c = u.credits;
+      const fmt = (/** @type {number} */ n) => n.toLocaleString(undefined, { maximumFractionDigits: 2 });
+      rows.push(tipRow('credits', `${fmt(c.month)}${c.limit ? ` / ${fmt(c.limit)}` : ''} this month`));
+      rows.push(tipNote(`${fmt(c.today)} today${c.limit ? '' : ' · no allowance set (herdr.kiroMonthlyCredits)'}`));
+    }
+    if (u.error) rows.push(tipNote(u.error));
+    else if (!u.windows.length && !u.block && !u.credits) rows.push(tipNote('No usage recorded yet'));
+    const fresh = u.live ? 'fetched from the provider just now' : u.asOf ? `as of ${ago(Date.now() - u.asOf)} ago` : '';
+    if (fresh) rows.push(tipNote(fresh));
+    return `<div class="tip-title">${esc(u.name)}${plan ? ` <span class="tip-badge">${esc(plan)}</span>` : ''}</div>${rows.join('')}`;
+  }
+
+  function meter(/** @type {any} */ w, /** @type {string} */ key) {
+    const used = Math.round(w.usedPercent);
+    const pct = Math.round(shown(w.usedPercent));
     const when = w.reset
-      ? '<span class="reset" title="This window has reset since the agent last reported its usage">reset</span>'
+      ? '<span class="reset">reset</span>'
       : w.resetsAt
-        ? `<span class="reset" title="Resets at ${esc(new Date(w.resetsAt).toLocaleString())}">↻ ${until(w.resetsAt)}</span>`
+        ? `<span class="reset">↻ ${until(w.resetsAt)}</span>`
         : '<span class="reset"></span>';
-    return `<div class="meter lvl-${level(pct)}" title="${esc(`${w.label} window: ${pct}% used`)}">
+    const tip = esc(tipWindow(w));
+    if (w.unlimited)
+      return `<div class="meter lvl-ok" data-tip="${tip}" data-tip-key="${esc(key)}">
+      <span class="ml">${esc(w.label)}</span><span class="bar"></span><span class="pct">no limit</span>${when}
+    </div>`;
+    return `<div class="meter lvl-${level(used)}" data-tip="${tip}" data-tip-key="${esc(key)}">
       <span class="ml">${esc(w.label)}</span><span class="bar"><span class="fill" data-pct="${Math.min(100, pct)}"></span></span><span class="pct">${pct}%</span>${when}
     </div>`;
   }
@@ -265,37 +371,41 @@
   function usageRow(/** @type {any} */ u) {
     const logo = agentLogo(u.id);
     const fresh = u.live
-      ? '<span title="Fetched from the provider just now">live</span>'
+      ? '<span data-tip="Fetched from the provider just now">live</span>'
       : u.windows.length && u.asOf
-        ? `<span title="When the agent last reported these numbers">as of ${since(u.asOf)} ago</span>`
+        ? `<span data-tip="When the agent last reported these numbers">as of ${since(u.asOf)} ago</span>`
         : '';
     const meta = [u.plan ? esc(PLAN_NAMES[u.plan] ?? u.plan.charAt(0).toUpperCase() + u.plan.slice(1)) : '', fresh].filter(Boolean).join(' · ');
-    const tip = (/** @type {any} */ b) => `Tokens Claude Code used ${clock(b.startsAt)}–${clock(b.endsAt)} on this machine (input + output + cache writes). Cache reads: ${tokens(b.cacheRead)}.`;
     const block = !u.block
       ? ''
       : u.block.exact
-        ? `<div class="ustat" title="${esc(tip(u.block))}">This session: <b>${tokens(u.block.tokens)}</b> tokens</div>`
-        : `<div class="ustat" title="${esc(tip(u.block) + ' The window is estimated from your first message; turn on plan limits for the exact one.')}">5-hour block (est.): <b>${tokens(u.block.tokens)}</b> tokens · ends ${clock(u.block.endsAt)}</div>`;
+        ? `<div class="ustat" data-tip="${esc(blockTip(u.block))}">This session: <b>${tokens(u.block.tokens)}</b> tokens</div>`
+        : `<div class="ustat" data-tip="${esc(blockTip(u.block) + ' The window is estimated from your first message; turn on plan limits for the exact one.')}">5-hour block (est.): <b>${tokens(u.block.tokens)}</b> tokens · ends ${clock(u.block.endsAt)}</div>`;
     const c = u.credits;
     const fmt = (/** @type {number} */ n) => n.toLocaleString(undefined, { maximumFractionDigits: 2 });
     const credits = !c
       ? ''
-      : `<div class="ustat" title="Kiro CLI credits used on this machine${c.limit ? ' (your allowance comes from the herdr.kiroMonthlyCredits setting)' : ''}"><b>${fmt(c.month)}</b>${
+      : `<div class="ustat" data-tip="${esc(creditsTip(c))}"><b>${fmt(c.month)}</b>${
           c.limit ? ` / ${fmt(c.limit)}` : ''
         } credits this month · ${fmt(c.today)} today</div>${
           c.limit
             ? ''
-            : `<button class="link-btn" data-act="setKiroCredits" title="Kiro doesn't share your plan's allowance with other tools; enter it once to see a bar">${icon('edit')}Set monthly credits…</button>`
+            : `<button class="link-btn" data-act="setKiroCredits" data-tip="Kiro doesn't share your plan's allowance with other tools; enter it once to see a bar" aria-label="Set monthly credits">${icon('edit')}Set monthly credits…</button>`
         }`;
     const setup = u.canSetUpLimits
-      ? `<button class="link-btn" data-act="setupClaudeUsage" title="Claude Code shares plan limits only with a status line; set one up">${icon('graph')}Show plan limits…</button>`
+      ? `<button class="link-btn" data-act="setupClaudeUsage" data-tip="Claude Code shares plan limits only with a status line; set one up" aria-label="Show plan limits">${icon('graph')}Show plan limits…</button>`
       : '';
-    const none = !u.windows.length && !block && !credits ? `<div class="ustat">No usage recorded yet</div>` : '';
+    // Why there are no numbers, or why they're old.
+    const note = u.error
+      ? `<div class="ustat" data-tip="${esc(u.error)}">${esc(u.error)}</div>`
+      : !u.windows.length && !block && !credits
+        ? '<div class="ustat">No usage recorded yet</div>'
+        : '';
     return `<div class="usage-row">
       <div class="avatar logo small">${logo || esc(u.name.charAt(0))}</div>
       <div class="main">
-        <div class="line1"><span class="name">${esc(u.name)}</span><span class="umeta">${meta}</span></div>
-        ${u.windows.map(meter).join('')}${block}${credits}${none}${setup}
+        <div class="line1"><span class="name" data-tip="${esc(usageTip(u))}" data-tip-key="usage:${esc(u.id)}">${esc(u.name)}</span><span class="umeta">${meta}</span></div>
+        ${u.windows.map((/** @type {any} */ w) => meter(w, `meter:${u.id}:${w.label}`)).join('')}${block}${credits}${note}${setup}
       </div>
     </div>`;
   }
@@ -306,7 +416,8 @@
     const summary = state.usage
       .map((/** @type {any} */ u) => {
         const h = usageHeadline(u);
-        return `<span class="usum lvl-${h.level}" title="${esc(u.name)}">${agentLogo(u.id) || esc(u.name.charAt(0))}${esc(h.text)}</span>`;
+        // The folded summary is a shortcut to the same numbers: hovering it spells them out.
+        return `<span class="usum lvl-${h.level}" data-tip="${esc(usageTip(u))}" data-tip-key="usage:${esc(u.id)}">${agentLogo(u.id) || esc(u.name.charAt(0))}${esc(h.text)}</span>`;
       })
       .join('');
     return `<div class="section-label usage-label" data-act="toggleUsage" tabindex="0" data-nav data-key="usage" aria-expanded="${open}">
@@ -316,11 +427,11 @@
   }
 
   /** Herdr isn't connected: say why and offer the right next step (reasons from src/connection.ts). */
-  /** Herdr Cockpit's version, and Herdr's while connected. */
+  /** Herdr Handlr's version, and Herdr's while connected. */
   function versions() {
     const v = state.versions;
     if (!v) return '';
-    return `<div class="versions">Herdr Cockpit v${esc(v.cockpit)}${v.herdr ? ` · Herdr ${esc(v.herdr)}` : ''}</div>`;
+    return `<div class="versions">Herdr Handlr v${esc(v.handlr)}${v.herdr ? ` · Herdr ${esc(v.herdr)}` : ''}</div>`;
   }
 
   function disconnected() {
@@ -335,7 +446,7 @@
       'not-installed': {
         icon: 'cloud-download',
         title: "Herdr isn't installed",
-        text: 'Herdr Cockpit shows and controls a Herdr server, and needs the <code>herdr</code> command.',
+        text: 'Herdr Handlr shows and controls a Herdr server, and needs the <code>herdr</code> command.',
         buttons: b('openInstallDocs', 'Install Herdr', true) + b('refresh', 'Retry') + b('openSettings', 'Set herdr path'),
         extra: path('Looked for', c.binary),
       },
@@ -356,7 +467,7 @@
       incompatible: {
         icon: 'versions',
         title: "This Herdr version isn't compatible",
-        text: `Herdr ${esc(c.version || '?')} speaks protocol ${esc(c.protocol ?? '?')}; Herdr Cockpit expects ${esc(c.expectedProtocol)}. Update Herdr (<code>herdr update</code>) or Herdr Cockpit.`,
+        text: `Herdr ${esc(c.version || '?')} speaks protocol ${esc(c.protocol ?? '?')}; Herdr Handlr expects ${esc(c.expectedProtocol)}. Update Herdr (<code>herdr update</code>) or Herdr Handlr.`,
         buttons: b('refresh', 'Retry', true),
       },
       unreachable: {
@@ -374,7 +485,7 @@
       <p>${sc.text}</p>
       <div class="btns">${sc.buttons}</div>
       ${sc.extra || ''}
-      <p class="links"><a href="#" data-act="copyDiagnostics">Copy diagnostics</a> · <a href="#" data-act="setupHub">Set up Cockpit window</a> · <a href="#" data-act="openHelp">Help</a></p>
+      <p class="links"><a href="#" data-act="copyDiagnostics">Copy diagnostics</a> · <a href="#" data-act="setupHub">Set up Handlr window</a> · <a href="#" data-act="openHelp">Help</a></p>
     </div>`;
   }
 
@@ -383,8 +494,44 @@
     const c = state.connection || {};
     if (c.kind === 'reconnecting') return `<div class="banner">${icon('sync', 'spin')}Reconnecting to Herdr…</div>`;
     if (c.kind === 'connected' && c.protocol && c.protocol !== c.expectedProtocol)
-      return `<div class="banner warn" title="Herdr Cockpit was built against protocol ${esc(c.expectedProtocol)}">${icon('warning')}Herdr ${esc(c.version || '')} uses protocol ${esc(c.protocol)}; some details may be missing. Update Herdr Cockpit.</div>`;
+      return `<div class="banner warn" title="Herdr Handlr was built against protocol ${esc(c.expectedProtocol)}">${icon('warning')}Herdr ${esc(c.version || '')} uses protocol ${esc(c.protocol)}; some details may be missing. Update Herdr Handlr.</div>`;
     return '';
+  }
+
+  /**
+   * A re-render replaces the element the tooltip points at. Find its twin and keep the box up,
+   * with the fresh wording. A tooltip that hasn't shown yet keeps its original deadline: the
+   * sidebar re-renders every few seconds, and starting the wait over each time would mean it
+   * never appeared.
+   */
+  function restoreTip() {
+    if (!tipAnchor) return;
+    const twin = tipTwin();
+    if (!twin) return hideTip();
+    tipAnchor = twin;
+    if (tipTimer) {
+      clearTimeout(tipTimer);
+      const wait = Math.max(0, TIP_DELAY - (Date.now() - tipStart));
+      tipTimer = setTimeout(() => {
+        tipTimer = 0;
+        showTip(twin, tipX, tipY);
+      }, wait);
+    } else {
+      showTip(twin, tipX, tipY);
+    }
+  }
+
+  /** The element the tooltip points at, after a re-render: the one under the pointer. */
+  function tipTwin() {
+    // The usage entries carry their own key.
+    const key = tipAnchor.getAttribute('data-tip-key');
+    if (key) {
+      const el = app.querySelector(`[data-tip-key="${CSS.escape(key)}"]`);
+      if (el) return el;
+    }
+    // Everything else: whatever is under the pointer now.
+    const at = document.elementFromPoint?.(tipX, tipY);
+    return at?.closest?.('[data-tip]') ?? null;
   }
 
   function render() {
@@ -393,12 +540,15 @@
     const focusKey = /** @type {HTMLElement|null} */ (document.activeElement)?.closest?.('[data-key]')?.getAttribute('data-key');
     if (!state.connected) {
       app.innerHTML = disconnected() + versions();
+      retitle();
+      hideTip();
       return;
     }
     const where = (/** @type {any} */ a) => state.spaces.find((/** @type {any} */ s) => s.id === a.spaceId)?.label;
-    const attention = state.attention.length
-      ? `<div class="section-label">Needs you <span class="count">${state.attention.length}</span></div>
-         <div class="attention">${state.attention.map((/** @type {any} */ a) => agentRow(a, { attention: where(a) })).join('')}</div>`
+    const attentionItems = state.attention.filter((/** @type {any} */ a) => ui.dismissedAttention?.[a.id] !== a.status);
+    const attention = attentionItems.length
+      ? `<div class="section-label">Needs you <span class="count">${attentionItems.length}</span></div>
+         <div class="attention">${attentionItems.map((/** @type {any} */ a) => agentRow(a, { attention: where(a) })).join('')}</div>`
       : '';
     const spaces = state.spaces.length
       ? state.spaces.map(spaceCard).join('')
@@ -406,11 +556,13 @@
     const spacesLabel = `<div class="section-label">Spaces<button class="icon-btn label-btn" data-act="newSpace" title="New space: a folder or a new git worktree" aria-label="New space">${icon('add')}</button></div>`;
     const stale = state.connection && state.connection.kind === 'reconnecting';
     app.innerHTML = `${header()}${banner()}<div class="${stale ? 'stale' : ''}">${usageSection()}${attention}${spacesLabel}<div class="spaces">${spaces}</div></div>${versions()}`;
+    retitle();
     for (const n of /** @type {NodeListOf<HTMLElement>} */ (app.querySelectorAll('.fill[data-pct]'))) n.style.width = `${n.dataset.pct}%`;
     // Re-rendering restarts CSS animations; offset them by wall-clock so spinners and pulses don't jump.
     const delay = `-${Date.now() % 1000}ms`;
     for (const n of /** @type {NodeListOf<HTMLElement>} */ (app.querySelectorAll('.spin, .avatar'))) n.style.animationDelay = delay;
     if (focusKey) /** @type {HTMLElement|null} */ (app.querySelector(`[data-key="${CSS.escape(focusKey)}"]`))?.focus();
+    restoreTip();
   }
 
   const persist = () => vscode.setState(ui);
@@ -445,6 +597,12 @@
       ui.shellsOpen[spaceId] = el.classList.contains('closed');
       persist();
       return render();
+    }
+    if (act === 'attach' && paneId && el.closest('.attention')) {
+      const agent = state.attention.find((/** @type {any} */ a) => a.id === paneId);
+      if (agent) {
+        vscode.postMessage({ type: 'cmd', command: 'dismissAttention', paneId });
+      }
     }
     if (act === 'switch' && spaceId) {
       // Focus on the chosen space: expand it, collapse the rest, bring it into view.
@@ -493,12 +651,99 @@
     }
   });
 
-  // Tick relative times without a full re-render.
+  // ---------- tooltips ----------
+  // The sidebar's own tooltip: a native `title` takes about a second to show, this waits a
+  // second and a half so it doesn't flash up while the pointer moves across the sidebar.
+  const TIP_DELAY = 1500;
+  /** @type {HTMLElement|null} */
+  let tipEl = null;
+  /** @type {HTMLElement|null} */
+  let tipAnchor = null;
+  let tipTimer = 0;
+  let tipX = 0;
+  let tipY = 0;
+  /** When the pointer landed on the anchor: the tooltip appears this long after that. */
+  let tipStart = 0;
+
+  function tipNode() {
+    if (!tipEl) {
+      tipEl = document.createElement('div');
+      tipEl.className = 'tip';
+      tipEl.setAttribute('role', 'tooltip');
+      tipEl.style.display = 'none';
+      (document.body || app).appendChild(tipEl);
+    }
+    return tipEl;
+  }
+
+  function hideTip() {
+    if (tipTimer) {
+      clearTimeout(tipTimer);
+      tipTimer = 0;
+    }
+    if (tipEl) tipEl.style.display = 'none';
+    tipAnchor = null;
+  }
+
+  /** Show an element's `data-tip` next to the pointer. */
+  function showTip(/** @type {HTMLElement} */ el, /** @type {number} */ x, /** @type {number} */ y) {
+    const html = el.getAttribute('data-tip');
+    if (!html) return;
+    const node = tipNode();
+    node.innerHTML = html;
+    node.style.display = 'block';
+    tipX = x;
+    tipY = y;
+    const box = node.getBoundingClientRect();
+    const vw = window.innerWidth || 0;
+    const vh = window.innerHeight || 0;
+    let left = x + 14;
+    let top = y + 18;
+    // Flip it when it would run off the edge of the sidebar.
+    if (vw && left + box.width > vw - 8) left = Math.max(8, x - box.width - 14);
+    if (vh && top + box.height > vh - 8) top = Math.max(8, y - box.height - 12);
+    node.style.left = `${left}px`;
+    node.style.top = `${top}px`;
+  }
+
+  document.addEventListener('mouseover', (e) => {
+    const el = /** @type {any} */ (e.target)?.closest?.('[data-tip]') ?? null;
+    if (el === tipAnchor) return;
+    hideTip();
+    if (!el) return;
+    tipAnchor = el;
+    const x = e.clientX || 0;
+    const y = e.clientY || 0;
+    tipX = x;
+    tipY = y;
+    tipStart = Date.now();
+    tipTimer = setTimeout(() => {
+      tipTimer = 0;
+      showTip(el, x, y);
+    }, TIP_DELAY);
+  });
+
+  document.addEventListener('mouseout', (e) => {
+    if (!tipAnchor) return;
+    const to = e.relatedTarget;
+    if (to && tipAnchor.contains?.(to)) return; // still inside the same element
+    hideTip();
+  });
+
+  // Any of these ends the hover: scrolling, a click, Escape.
+  document.addEventListener('scroll', hideTip, true);
+  document.addEventListener('mousedown', hideTip);
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') hideTip();
+  });
+
+  // Tick relative times without a full re-render. The tooltip box lives outside the sidebar,
+  // so the countdown inside a tooltip is ticked here too.
   setInterval(() => {
     if (Date.now() >= liveUntil) return render();
-    for (const n of /** @type {NodeListOf<HTMLElement>} */ (app.querySelectorAll('[data-since]')))
+    for (const n of /** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll('[data-since]')))
       n.textContent = ago(Date.now() - Number(n.dataset.since));
-    for (const n of /** @type {NodeListOf<HTMLElement>} */ (app.querySelectorAll('[data-until]')))
+    for (const n of /** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll('[data-until]')))
       n.textContent = left(Number(n.dataset.until) - Date.now());
   }, 1000);
 

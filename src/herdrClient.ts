@@ -32,6 +32,8 @@ export function resolveSocketPath(override?: string, session?: string): string {
 let seq = 0;
 const nextId = (kind: string) => `hb_${kind}_${process.pid}_${++seq}`;
 
+export type HerdrConnection = Pick<HerdrClient, 'request' | 'subscribe'>;
+
 /** Splits a utf8 stream into parsed JSON lines. */
 function lineReader(onMsg: (msg: any) => void) {
   let buf = '';
@@ -52,7 +54,11 @@ function lineReader(onMsg: (msg: any) => void) {
 }
 
 export class HerdrClient {
-  constructor(private socketPath: () => string) {}
+  constructor(private socketPath: () => string, private jsonRpc = false) {}
+
+  private message(id: string, method: string, params: object): string {
+    return JSON.stringify({ ...(this.jsonRpc && { jsonrpc: '2.0' }), id, method, params }) + '\n';
+  }
 
   /** One request on a short-lived connection. */
   request<T = any>(method: string, params: object = {}, timeoutMs = 5000): Promise<T> {
@@ -69,12 +75,12 @@ export class HerdrClient {
         err ? reject(err) : resolve(val as T);
       };
       const timer = setTimeout(() => finish(new Error(`herdr ${method} timed out`)), timeoutMs);
-      sock.on('connect', () => sock.write(JSON.stringify({ id, method, params }) + '\n'));
+      sock.on('connect', () => sock.write(this.message(id, method, params)));
       sock.on(
         'data',
         lineReader((msg) => {
           if (msg.id !== id && msg.id !== '') return;
-          if (msg.error) finish(new HerdrError(msg.error.code ?? 'error', msg.error.message ?? 'unknown error'));
+          if (msg.error) finish(new HerdrError(String(msg.error.data?.kind ?? msg.error.code ?? 'error'), msg.error.message ?? 'unknown error'));
           else finish(undefined, msg.result);
         }),
       );
@@ -101,7 +107,7 @@ export class HerdrClient {
       onEnd(err);
     };
     sock.on('connect', () =>
-      sock.write(JSON.stringify({ id, method: 'events.subscribe', params: { subscriptions } }) + '\n'),
+      sock.write(this.message(id, 'events.subscribe', this.jsonRpc ? {} : { subscriptions })),
     );
     sock.on(
       'data',

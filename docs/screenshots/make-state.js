@@ -66,6 +66,7 @@ function toHtml(bytes, cols, rows) {
     attached: (id) => id.startsWith('w1:'),
     activity: (id) => activity.get(id),
     usage,
+    dismissedDone: new Set(),
     connection: { kind: 'connected', expectedProtocol: 22 },
   });
   fs.writeFileSync(path.join(out, 'state.js'), scrub(`window.DEMO_STATE = ${JSON.stringify(state, null, 1)};\n`));

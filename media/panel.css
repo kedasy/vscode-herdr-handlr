@@ -354,6 +354,24 @@ button.stat:hover { background: color-mix(in srgb, var(--c) 26%, transparent); }
 .link-btn:hover { text-decoration: underline; }
 .link-btn .codicon { font-size: 12px; }
 
+/* ---------- tooltips ---------- */
+/* The sidebar's own tooltip (a native `title` takes about a second to show). */
+.tip {
+  position: fixed; z-index: 50; max-width: 280px; padding: 6px 9px;
+  border-radius: 5px; pointer-events: none;
+  font-size: 11.5px; line-height: 1.5; text-align: left;
+  color: var(--vscode-editorHoverWidget-foreground, var(--fg));
+  background: var(--vscode-editorHoverWidget-background, var(--vscode-editorWidget-background, #202020));
+  border: 1px solid var(--vscode-editorHoverWidget-border, var(--card-border));
+  box-shadow: 0 4px 14px rgba(0, 0, 0, .32);
+}
+.tip-title { font-weight: 600; margin-bottom: 3px; }
+.tip-badge { font-weight: 500; color: var(--muted); }
+.tip-r { display: flex; gap: 14px; justify-content: space-between; }
+.tip-k { color: var(--muted); }
+.tip-v { font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.tip-s { color: var(--muted); margin-top: 1px; }
+
 /* ---------- empty & disconnected ---------- */
 .splash { padding: 28px 18px; text-align: center; color: var(--muted); }
 .splash .big { font-size: 34px; color: var(--muted); opacity: .7; }

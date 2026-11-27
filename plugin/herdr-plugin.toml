@@ -1,65 +1,65 @@
-# Herdr Cockpit: open what you're looking at in Herdr in VS Code, Cursor, Kiro or Positron, with the Herdr Cockpit
+# Herdr Handlr: open what you're looking at in Herdr in VS Code, Cursor, Kiro or Positron, with the Herdr Handlr
 # extension showing your spaces, agents and shells.
 #
-#   herdr plugin install sriharirao92/vscode-herdr-cockpit/plugin
+#   herdr plugin install kedasy/vscode-herdr-handlr/plugin
 #
-# Everything is one POSIX shell script (herdr-cockpit.sh): no build step, no runtime to install.
-id = "sriharirao.vscode-herdr-cockpit"
-name = "Herdr Cockpit for VS Code"
-version = "0.2.1"
-# Tested with herdr 0.9.1 and 0.9.3 (protocol 22), the protocol the Herdr Cockpit extension speaks.
+# Everything is one POSIX shell script (herdr-handlr.sh): no build step, no runtime to install.
+id = "kedasy.vscode-herdr-handlr"
+name = "Herdr Handlr for VS Code"
+version = "0.5.0"
+# Tested with herdr 0.9.1 and 0.9.3 (protocol 22), the protocol the Herdr Handlr extension speaks.
 min_herdr_version = "0.9.1"
 platforms = ["macos", "linux"]
-description = "Work on your Herdr spaces in one VS Code window (or Cursor, Kiro, Positron) with the Herdr Cockpit extension: files, git review, diffs and every editor extension next to your agents, plus Claude Code, Codex and Kiro usage. Opens the space or pane you're on, and selected file:line paths."
+description = "Work on your Herdr spaces in one VS Code window (or Cursor, Kiro, Positron) with the Herdr Handlr extension: files, git review, diffs and every editor extension next to your agents, plus Claude Code, Codex and Kiro usage. Opens the space or pane you're on, and selected file:line paths."
 
 [[actions]]
 id = "open"
-title = "Herdr Cockpit: Open in editor"
+title = "Herdr Handlr: Open in editor"
 contexts = ["global", "workspace", "tab", "pane"]
-command = ["sh", "herdr-cockpit.sh", "open"]
+command = ["sh", "herdr-handlr.sh", "open"]
 
 [[actions]]
 id = "open-file"
-title = "Herdr Cockpit: Open selected file in editor"
+title = "Herdr Handlr: Open selected file in editor"
 contexts = ["selection", "pane"]
-command = ["sh", "herdr-cockpit.sh", "open-file"]
+command = ["sh", "herdr-handlr.sh", "open-file"]
 
 [[actions]]
 id = "review"
-title = "Herdr Cockpit: Review changes in editor"
+title = "Herdr Handlr: Review changes in editor"
 contexts = ["workspace", "pane"]
-command = ["sh", "herdr-cockpit.sh", "review"]
+command = ["sh", "herdr-handlr.sh", "review"]
 
 [[actions]]
 id = "status"
-title = "Herdr Cockpit: Status"
+title = "Herdr Handlr: Status"
 contexts = ["global", "workspace", "tab", "pane"]
-command = ["sh", "herdr-cockpit.sh", "popup", "status"]
+command = ["sh", "herdr-handlr.sh", "popup", "status"]
 
 [[actions]]
 id = "setup"
-title = "Herdr Cockpit: Set up editor"
+title = "Herdr Handlr: Set up editor"
 contexts = ["global", "workspace", "tab", "pane"]
-command = ["sh", "herdr-cockpit.sh", "popup", "setup"]
+command = ["sh", "herdr-handlr.sh", "popup", "setup"]
 
 # Interactive screens. Popups get no HERDR_PANE_ID, so actions pass what they need with --env.
 [[panes]]
 id = "setup"
-title = "Herdr Cockpit setup"
+title = "Herdr Handlr setup"
 placement = "popup"
 width = "80%"
 height = "80%"
-command = ["sh", "-c", "exec sh \"$HERDR_PLUGIN_ROOT/herdr-cockpit.sh\" setup"]
+command = ["sh", "-c", "exec sh \"$HERDR_PLUGIN_ROOT/herdr-handlr.sh\" setup"]
 
 [[panes]]
 id = "status"
-title = "Herdr Cockpit status"
+title = "Herdr Handlr status"
 placement = "popup"
 width = "80%"
 height = 20
-command = ["sh", "-c", "exec sh \"$HERDR_PLUGIN_ROOT/herdr-cockpit.sh\" status"]
+command = ["sh", "-c", "exec sh \"$HERDR_PLUGIN_ROOT/herdr-handlr.sh\" status"]
 
 # Optional (review_on_done in config.toml): open an agent's changes when it finishes.
 [[events]]
 on = "pane.agent_status_changed"
-command = ["sh", "herdr-cockpit.sh", "on-status"]
+command = ["sh", "herdr-handlr.sh", "on-status"]
