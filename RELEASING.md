@@ -1,8 +1,8 @@
 # Releasing
 
-1. Set `version` in `package.json` (and `plugin/herdr-plugin.toml` when the plugin changed), and turn the
-   CHANGELOG's "Unreleased" section into that version.
-2. Commit, push, then tag: `git tag -a v0.2.1 -m "Herdr Handlr v0.2.1" && git push origin v0.2.1`.
+1. Set `version` in `package.json` (and `plugin/herdr-plugin.toml` when the plugin changed), and write the
+   CHANGELOG's entry for that version.
+2. Commit, push, then tag: `git tag -a v0.5.0 -m "Herdr Handlr v0.5.0" && git push origin v0.5.0`.
 3. The **Release** workflow tests and packages the extension, creates the GitHub release with
    `herdr-handlr.vsix` (the Herdr plugin downloads that name), and publishes to the stores that are set up below.
    Re-running it is safe: the release's files are replaced and stores skip versions they already have.
@@ -45,7 +45,7 @@ owner and the extension to exist, so the first version is published by hand.
 1. **Account.** Sign in at https://open-vsx.org with GitHub, link an Eclipse account and sign the Publisher
    Agreement (on the profile page). The `kedasy` namespace already exists.
 2. **First version, by hand.** **Settings → Access Tokens → Generate new token**, then in your own terminal:
-   `npx ovsx publish herdr-handlr-0.2.0.vsix -p <token>` (the `.vsix` is on the GitHub release). Afterwards
+   `npx ovsx publish herdr-handlr-0.5.0.vsix -p <token>` (the `.vsix` is on the GitHub release). Afterwards
    delete the token (**Delete all**): it isn't needed again.
 3. **Claim the namespace.** Open a "claim namespace ownership" issue at
    https://github.com/EclipseFdn/open-vsx.org/issues/new/choose for `kedasy`, linking this repository.
