@@ -2,9 +2,12 @@ name: Release
 
 # Push a tag like v0.1.0 (matching package.json's version) to release. Re-running is safe: an existing
 # GitHub release gets its files replaced, and stores skip a version they already have.
+# The manual trigger releases the tag that is checked out (ref: a tag), so a release can be rebuilt
+# without pushing a new tag.
 on:
   push:
     tags: ['v*']
+  workflow_dispatch:
 
 permissions:
   contents: read
